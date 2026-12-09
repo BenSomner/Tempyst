@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tempyst</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="drop-overlay" aria-hidden="true">
+  <div class="drop-overlay-inner">Drop to analyse<span>FLAC, MP3 and M4A files, or whole folders</span></div>
+</div>
+
+<div class="wrap">
+
+  <header class="page-head">
+    <div class="head-row">
+      <div class="head-text">
+        <h1>Tempyst</h1>
+        <div class="eyebrow"><span class="dot"></span>Local tempo analysis</div>
+      </div>
+      <svg class="logo-icon" width="72" height="81" viewBox="0 0 48 54" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <linearGradient id="potion-liquid" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" style="stop-color:var(--secondary)"/>
+            <stop offset="100%" style="stop-color:var(--accent)"/>
+          </linearGradient>
+          <clipPath id="potion-clip">
+            <path d="M18 14H30V20C30 20 41 26 41 36A17 17 0 1 1 7 36C7 26 18 20 18 20V14Z"/>
+          </clipPath>
+        </defs>
+        <path d="M18 14H30V20C30 20 41 26 41 36A17 17 0 1 1 7 36C7 26 18 20 18 20V14Z" style="fill:var(--surface-2); stroke:var(--text-dim)" stroke-width="2" stroke-linejoin="round"/>
+        <g clip-path="url(#potion-clip)">
+          <path d="M4 39C10 34 16 43 24 39C32 35 38 43 44 39V56H4Z" fill="url(#potion-liquid)" opacity="0.92"/>
+          <circle cx="16" cy="45" r="2.6" style="fill:var(--secondary)" opacity="0.9"/>
+          <circle cx="15.1" cy="44.1" r="0.9" style="fill:var(--bg)" opacity="0.5"/>
+          <circle cx="31" cy="42.5" r="3.4" style="fill:var(--secondary)" opacity="0.9"/>
+          <circle cx="29.7" cy="41.2" r="1.1" style="fill:var(--bg)" opacity="0.5"/>
+          <circle cx="24" cy="49.5" r="2" style="fill:var(--secondary)" opacity="0.9"/>
+          <circle cx="23.2" cy="48.7" r="0.7" style="fill:var(--bg)" opacity="0.45"/>
+        </g>
+        <circle cx="21.5" cy="27" r="1.2" style="fill:var(--secondary)" opacity="0.4"/>
+        <circle cx="30" cy="30" r="1.7" style="fill:var(--secondary)" opacity="0.4"/>
+        <rect x="13" y="7" width="22" height="7" rx="2.2" style="fill:var(--text-faint)"/>
+        <rect x="17" y="0" width="14" height="9" rx="3" style="fill:var(--success)"/>
+      </svg>
+    </div>
+    <p class="lede">Select a FLAC, MP3, M4A file or folder to calculate the tempo, with half-time and double-time options. Typically accurate within a BPM or two via peak-detection estimate. Click to correct any reading manually.</p>
+  </header>
+
+  <section class="panel intake">
+    <div class="intake-buttons">
+      <button class="btn primary" id="btn-files" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg>
+        Choose files
+      </button>
+      <button class="btn" id="btn-folder" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        Choose folder
+      </button>
+      <button class="btn" id="btn-clear" type="button" style="margin-left: auto;">Clear all</button>
+    </div>
+
+    <details class="dropzone-details" id="dropzone-details">
+      <summary>Or drag &amp; drop files or a folder</summary>
+      <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Drop audio files or a folder anywhere in the window, or click to choose files">
+        <strong>Drag and drop</strong> audio files or a folder anywhere in this window
+        <div class="format-tags"><span>FLAC</span><span>MP3</span><span>M4A</span></div>
+      </div>
+    </details>
+
+    <p class="support-note"><strong>Write tag</strong> saves the BPM as a whole number into the file's own tag (<code>TBPM</code> for MP3, <code>BPM</code> for FLAC, <code>tmpo</code> for M4A), leaving every other tag untouched. Files are never changed until you click it.</p>
+  </section>
+
+  <section id="results-section" hidden>
+    <div class="results-head">
+      <h2>Analysis</h2>
+      <div class="results-actions">
+        <span class="progress-label" id="progress-label">0 / 0 analysed</span>
+        <button class="btn small" id="btn-write-all" type="button" disabled>Write all tags</button>
+      </div>
+    </div>
+    <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+    <div class="queue-list" id="queue-list"></div>
+  </section>
+
+  <footer class="credit">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    Everything runs on your computer. Nothing is uploaded anywhere.
+  </footer>
+
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

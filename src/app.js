@@ -1,0 +1,701 @@
+(function () {
+  "use strict";
+
+  var TAURI = window.__TAURI__;
+  if (!TAURI || !TAURI.core) {
+    document.body.insertAdjacentHTML('afterbegin',
+      '<p style="padding:12px 24px;margin:0;background:#c81e4a;color:#fff;font-size:13px;">' +
+      'Tempyst’s native bridge isn’t available. Run it as the desktop app.</p>');
+    return;
+  }
+  var invoke = TAURI.core.invoke;
+  var listen = TAURI.event.listen;
+
+  var MAX_ANALYSIS_SEC = 60;
+
+  var queue = [];
+  var byId = {};
+  var processing = false;
+  var writingAll = false;
+
+  var listEl = document.getElementById('queue-list');
+  var resultsSection = document.getElementById('results-section');
+  var progressFill = document.getElementById('progress-fill');
+  var progressLabel = document.getElementById('progress-label');
+  var writeAllBtn = document.getElementById('btn-write-all');
+
+  var audioCtx = null;
+  function getAudioContext() {
+    if (!audioCtx) {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+    }
+    return audioCtx;
+  }
+
+  // ---------- DSP: peak-detection tempo estimate (unchanged from the web version) ----------
+
+  function onePoleLowPass(data, sampleRate, cutoffHz) {
+    var rc = 1.0 / (cutoffHz * 2 * Math.PI);
+    var dt = 1.0 / sampleRate;
+    var alpha = dt / (rc + dt);
+    var out = new Float32Array(data.length);
+    out[0] = data[0];
+    for (var i = 1; i < data.length; i++) {
+      out[i] = out[i - 1] + alpha * (data[i] - out[i - 1]);
+    }
+    return out;
+  }
+
+  function envelope(data, sampleRate, smoothHz) {
+    var squared = new Float32Array(data.length);
+    for (var i = 0; i < data.length; i++) squared[i] = data[i] * data[i];
+    return onePoleLowPass(squared, sampleRate, smoothHz);
+  }
+
+  function findPeaks(env, sampleRate) {
+    var max = 0;
+    for (var i = 0; i < env.length; i++) if (env[i] > max) max = env[i];
+    if (max <= 0) return [];
+    var norm = new Float32Array(env.length);
+    for (i = 0; i < env.length; i++) norm[i] = env[i] / max;
+
+    var minDistance = Math.floor(sampleRate * 0.25);
+    var threshold = 0.7;
+    var peaks = [];
+    while (threshold >= 0.1) {
+      peaks = [];
+      var idx = 0;
+      while (idx < norm.length) {
+        if (norm[idx] > threshold) {
+          var j = idx, peakIdx = idx, peakVal = norm[idx];
+          while (j < norm.length && j < idx + minDistance) {
+            if (norm[j] > peakVal) { peakVal = norm[j]; peakIdx = j; }
+            j++;
+          }
+          peaks.push(peakIdx);
+          idx = peakIdx + minDistance;
+        } else {
+          idx++;
+        }
+      }
+      if (peaks.length >= 30) break;
+      threshold -= 0.05;
+    }
+    return peaks;
+  }
+
+  function detectBPM(monoData, sampleRate) {
+    var filtered = onePoleLowPass(monoData, sampleRate, 150);
+    var env = envelope(filtered, sampleRate, 20);
+    var peaks = findPeaks(env, sampleRate);
+
+    if (peaks.length < 4) return { bpm: null, confidence: 0 };
+
+    var buckets = {};
+    var LOOKAHEAD = 9;
+    for (var i = 0; i < peaks.length; i++) {
+      for (var k = 1; k <= LOOKAHEAD && i + k < peaks.length; k++) {
+        var intervalSamples = peaks[i + k] - peaks[i];
+        if (intervalSamples <= 0) continue;
+        var tempo = 60 / (intervalSamples / sampleRate);
+        while (tempo < 70) tempo *= 2;
+        while (tempo > 180) tempo /= 2;
+        var rounded = Math.round(tempo);
+        buckets[rounded] = (buckets[rounded] || 0) + 1 / k;
+      }
+    }
+
+    var keys = Object.keys(buckets).map(Number);
+    var merged = {};
+    keys.sort(function (a, b) { return a - b; });
+    keys.forEach(function (tempo) {
+      var bestKey = null, bestDist = Infinity;
+      Object.keys(merged).map(Number).forEach(function (mk) {
+        var d = Math.abs(mk - tempo);
+        if (d <= 1 && d < bestDist) { bestDist = d; bestKey = mk; }
+      });
+      var key = bestKey === null ? tempo : bestKey;
+      merged[key] = (merged[key] || 0) + buckets[tempo];
+    });
+
+    var totalWeight = 0, best = null;
+    Object.keys(merged).forEach(function (k2) {
+      var w = merged[k2];
+      totalWeight += w;
+      if (!best || w > best.weight) best = { tempo: Number(k2), weight: w };
+    });
+
+    var confidence = totalWeight > 0 ? best.weight / totalWeight : 0;
+    return { bpm: Math.round(best.tempo * 10) / 10, confidence: confidence };
+  }
+
+  function extractMonoSegment(audioBuffer) {
+    var sampleRate = audioBuffer.sampleRate;
+    var duration = audioBuffer.duration;
+    var startSec, lenSec;
+    if (duration <= MAX_ANALYSIS_SEC) {
+      startSec = 0;
+      lenSec = duration;
+    } else {
+      lenSec = Math.min(MAX_ANALYSIS_SEC, duration * 0.6);
+      startSec = duration * 0.2;
+    }
+    var startSample = Math.floor(startSec * sampleRate);
+    var endSample = Math.min(audioBuffer.length, Math.floor((startSec + lenSec) * sampleRate));
+    var len = Math.max(0, endSample - startSample);
+    var numChannels = audioBuffer.numberOfChannels;
+    var mono = new Float32Array(len);
+    for (var ch = 0; ch < numChannels; ch++) {
+      var chData = audioBuffer.getChannelData(ch);
+      for (var i = 0; i < len; i++) mono[i] += chData[startSample + i] / numChannels;
+    }
+    return { mono: mono, sampleRate: sampleRate, startSec: startSec, lenSec: lenSec };
+  }
+
+  function buildWaveformPeaks(audioBuffer, buckets) {
+    var ch = audioBuffer.getChannelData(0);
+    var blockSize = Math.max(1, Math.floor(ch.length / buckets));
+    var peaks = new Float32Array(buckets);
+    for (var b = 0; b < buckets; b++) {
+      var max = 0;
+      var start = b * blockSize;
+      var end = Math.min(ch.length, start + blockSize);
+      for (var i = start; i < end; i++) {
+        var v = Math.abs(ch[i]);
+        if (v > max) max = v;
+      }
+      peaks[b] = max;
+    }
+    return peaks;
+  }
+
+  function halfDouble(bpm) {
+    return { half: Math.round(bpm / 2 * 10) / 10, double: Math.round(bpm * 2 * 10) / 10 };
+  }
+
+  // ---------- formatting ----------
+
+  function formatDuration(sec) {
+    if (!isFinite(sec)) return '--:--';
+    var m = Math.floor(sec / 60);
+    var s = Math.round(sec % 60);
+    if (s === 60) { m += 1; s = 0; }
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function extOf(name) {
+    var m = name.match(/\.([a-z0-9]+)$/i);
+    return m ? m[1].toUpperCase() : '?';
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function tagValueFor(entry) {
+    return Math.round(entry.bpm);
+  }
+
+  function tagMatches(entry) {
+    if (entry.tagBpm == null || entry.bpm == null) return false;
+    return Math.round(parseFloat(entry.tagBpm)) === tagValueFor(entry);
+  }
+
+  // ---------- queue + DOM ----------
+
+  var counter = 0;
+  function nextId() { counter += 1; return 'f' + counter; }
+
+  function addFilesToQueue(infos) {
+    var known = {};
+    queue.forEach(function (e) { known[e.path] = true; });
+    var fresh = (infos || []).filter(function (f) { return !known[f.path]; });
+    if (fresh.length === 0) return;
+
+    resultsSection.hidden = false;
+
+    fresh.forEach(function (info) {
+      var id = nextId();
+      var entry = {
+        id: id,
+        path: info.path,
+        name: info.name,
+        ext: extOf(info.name),
+        sizeBytes: info.size,
+        status: 'queued',
+        duration: null,
+        bpm: null,
+        confidence: 0,
+        manual: false,
+        tagBpm: null,
+        tagRead: false,
+        analysisWindow: null,
+        waveformPeaks: null
+      };
+      queue.push(entry);
+      byId[id] = entry;
+      buildRow(entry);
+    });
+
+    updateProgress();
+    runQueue();
+  }
+
+  function buildRow(entry) {
+    var row = document.createElement('div');
+    row.className = 'row';
+    row.id = 'row-' + entry.id;
+    row.innerHTML =
+      '<div class="status-icon"><div class="spinner"></div></div>' +
+      '<div class="meta">' +
+        '<div class="name-line">' +
+          '<span class="filename" title="' + escapeHtml(entry.path) + '">' + escapeHtml(entry.name) + '</span>' +
+          '<span class="ext-tag">' + entry.ext + '</span>' +
+        '</div>' +
+        '<div class="subline"></div>' +
+        '<canvas class="wave" width="600" height="34" hidden></canvas>' +
+      '</div>' +
+      '<div class="result"></div>' +
+      '<button class="remove-btn" title="Remove from list" aria-label="Remove ' + escapeHtml(entry.name) + ' from list">' +
+        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
+      '</button>';
+    listEl.appendChild(row);
+
+    entry.el = {
+      row: row,
+      statusIcon: row.querySelector('.status-icon'),
+      subline: row.querySelector('.subline'),
+      canvas: row.querySelector('canvas'),
+      result: row.querySelector('.result')
+    };
+    entry.statusText = 'Queued';
+    renderSubline(entry);
+
+    row.querySelector('.remove-btn').addEventListener('click', function () {
+      removeEntry(entry.id);
+    });
+  }
+
+  function renderSubline(entry) {
+    var parts = ['<span class="status-text">' + escapeHtml(entry.statusText) + '</span>'];
+    if (entry.duration != null) parts.push('<span>' + formatDuration(entry.duration) + '</span>');
+    parts.push('<span>' + formatSize(entry.sizeBytes) + '</span>');
+    if (entry.tagRead) {
+      if (entry.tagBpm == null) {
+        parts.push('<span class="tag-state none">No BPM tag</span>');
+      } else {
+        var cls = tagMatches(entry) ? 'tag-state match' : 'tag-state';
+        parts.push('<span class="' + cls + '">Tag: ' + escapeHtml(entry.tagBpm) + ' BPM</span>');
+      }
+    }
+    entry.el.subline.innerHTML = parts.join('');
+  }
+
+  function removeEntry(id) {
+    var entry = byId[id];
+    if (!entry) return;
+    entry.removed = true;
+    if (entry.el && entry.el.row) entry.el.row.remove();
+    delete byId[id];
+    queue = queue.filter(function (e) { return e.id !== id; });
+    updateProgress();
+    if (queue.length === 0) resultsSection.hidden = true;
+  }
+
+  document.getElementById('btn-clear').addEventListener('click', function () {
+    if (writingAll) return;
+    queue.forEach(function (e) { e.removed = true; if (e.el && e.el.row) e.el.row.remove(); });
+    queue = [];
+    byId = {};
+    resultsSection.hidden = true;
+    updateProgress();
+  });
+
+  function setStatus(entry, status, text) {
+    entry.status = status;
+    entry.statusText = text;
+    entry.el.row.classList.toggle('error', status === 'error');
+    renderSubline(entry);
+    var icon = entry.el.statusIcon;
+    if (status === 'done') {
+      icon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--success);"><path d="M20 6 9 17l-5-5"/></svg>';
+    } else if (status === 'error') {
+      icon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--critical);"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
+    } else {
+      icon.innerHTML = '<div class="spinner"></div>';
+    }
+  }
+
+  function showRowError(entry, msg) {
+    var existing = entry.el.row.querySelector('.error-msg');
+    if (existing) existing.remove();
+    if (msg) entry.el.row.insertAdjacentHTML('beforeend', '<div class="error-msg">' + escapeHtml(msg) + '</div>');
+  }
+
+  function drawWaveform(entry) {
+    var canvas = entry.el.canvas;
+    var peaks = entry.waveformPeaks;
+    if (!peaks) return;
+    canvas.hidden = false;
+    var dpr = window.devicePixelRatio || 1;
+    var cssWidth = canvas.clientWidth || 600;
+    canvas.width = cssWidth * dpr;
+    canvas.height = 34 * dpr;
+    var ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    var w = cssWidth, h = 34;
+    ctx.clearRect(0, 0, w, h);
+
+    var styles = getComputedStyle(document.documentElement);
+    var borderColor = styles.getPropertyValue('--border').trim();
+    var secondaryColor = styles.getPropertyValue('--secondary').trim();
+    var accentColor = styles.getPropertyValue('--accent').trim();
+
+    var n = peaks.length;
+    var barW = w / n;
+
+    if (entry.analysisWindow && entry.duration) {
+      var x0 = (entry.analysisWindow.startSec / entry.duration) * w;
+      var x1 = ((entry.analysisWindow.startSec + entry.analysisWindow.lenSec) / entry.duration) * w;
+      ctx.fillStyle = accentColor + '1a';
+      ctx.fillRect(x0, 0, Math.max(1, x1 - x0), h);
+    }
+
+    for (var i = 0; i < n; i++) {
+      var v = Math.max(0.03, peaks[i]);
+      var barH = v * h;
+      var x = i * barW;
+      var t = (i / n) * entry.duration;
+      var inWindow = entry.analysisWindow && entry.duration &&
+        t >= entry.analysisWindow.startSec &&
+        t <= entry.analysisWindow.startSec + entry.analysisWindow.lenSec;
+      ctx.fillStyle = inWindow ? secondaryColor : borderColor;
+      ctx.fillRect(x, (h - barH) / 2, Math.max(1, barW - 1), barH);
+    }
+  }
+
+  var ICON_TAG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg>';
+  var ICON_CHECK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6 9 17l-5-5"/></svg>';
+
+  function renderResult(entry) {
+    var half = halfDouble(entry.bpm);
+    var confPct = Math.round(entry.confidence * 100);
+    var tagVal = tagValueFor(entry);
+    var matched = tagMatches(entry);
+    var writeTitle = matched
+      ? 'The file’s BPM tag already reads ' + tagVal + '. Click to write it again.'
+      : 'Write ' + tagVal + ' to this file’s BPM tag' + (tagVal !== entry.bpm ? ' (tags store whole numbers)' : '');
+
+    entry.el.result.innerHTML =
+      '<div class="chips">' +
+        '<button class="chip" data-set="' + half.half + '" title="Use half-time"><span class="chip-label">&frac12;&times;</span>' + half.half + '</button>' +
+        '<button class="chip" data-set="' + half.double + '" title="Use double-time"><span class="chip-label">2&times;</span>' + half.double + '</button>' +
+      '</div>' +
+      '<div class="bpm-block">' +
+        '<div class="bpm-value" tabindex="0" role="button" title="Click to correct by ear">' + entry.bpm + '</div>' +
+        '<span class="bpm-unit">BPM</span>' +
+        (entry.manual
+          ? '<span class="manual-tag">manual</span>'
+          : '<div class="confidence" title="Confidence: how strongly this tempo reading stood out over other candidates found in the track"><span class="confidence-label">conf</span><div class="meter"><div class="meter-fill" style="width:' + confPct + '%;"></div></div>' + confPct + '%</div>') +
+      '</div>' +
+      '<div class="row-actions">' +
+        '<button class="write-btn' + (matched ? ' done' : '') + '" title="' + escapeHtml(writeTitle) + '">' +
+          (matched ? ICON_CHECK + ' Tagged' : ICON_TAG + ' Write tag') +
+        '</button>' +
+        '<button class="icon-btn copy-btn" title="Copy BPM" aria-label="Copy BPM for ' + escapeHtml(entry.name) + '" style="align-self:flex-end;">' +
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+        '</button>' +
+      '</div>';
+
+    var bpmValueEl = entry.el.result.querySelector('.bpm-value');
+    bpmValueEl.addEventListener('click', function () { startEditBpm(entry); });
+    bpmValueEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startEditBpm(entry); }
+    });
+
+    entry.el.result.querySelectorAll('.chip[data-set]').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        entry.bpm = Number(chip.getAttribute('data-set'));
+        entry.manual = true;
+        confirmManualResult(entry);
+        refreshRow(entry);
+      });
+    });
+
+    entry.el.result.querySelector('.copy-btn').addEventListener('click', function (e) {
+      copyBpm(entry, e.currentTarget);
+    });
+
+    entry.el.result.querySelector('.write-btn').addEventListener('click', function () {
+      writeTag(entry);
+    });
+  }
+
+  function refreshRow(entry) {
+    renderSubline(entry);
+    renderResult(entry);
+    updateWriteAll();
+  }
+
+  function copyBpm(entry, btn) {
+    var text = String(entry.bpm);
+    function flash() {
+      btn.classList.add('copied');
+      setTimeout(function () { btn.classList.remove('copied'); }, 1200);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(flash, function () { fallbackCopy(text, flash); });
+    } else {
+      fallbackCopy(text, flash);
+    }
+  }
+
+  function fallbackCopy(text, done) {
+    var temp = document.createElement('textarea');
+    temp.value = text;
+    temp.style.position = 'fixed';
+    temp.style.opacity = '0';
+    document.body.appendChild(temp);
+    temp.select();
+    try { document.execCommand('copy'); } catch (e) { /* no-op */ }
+    document.body.removeChild(temp);
+    done();
+  }
+
+  function confirmManualResult(entry) {
+    if (entry.status !== 'done') {
+      showRowError(entry, null);
+      setStatus(entry, 'done', 'Done (set by ear)');
+    }
+  }
+
+  function startEditBpm(entry) {
+    var block = entry.el.result.querySelector('.bpm-block');
+    block.querySelector('.bpm-value').outerHTML =
+      '<input class="bpm-input" type="number" step="0.1" min="20" max="400" value="' + entry.bpm + '">';
+    var input = block.querySelector('.bpm-input');
+    input.focus();
+    input.select();
+    var done = false;
+    function commit() {
+      if (done) return;
+      done = true;
+      var v = parseFloat(input.value);
+      if (!isNaN(v) && v > 0) {
+        entry.bpm = Math.round(v * 10) / 10;
+        entry.manual = true;
+        confirmManualResult(entry);
+      }
+      refreshRow(entry);
+    }
+    input.addEventListener('blur', commit);
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+      if (e.key === 'Escape') { done = true; refreshRow(entry); }
+    });
+  }
+
+  // ---------- tag writing ----------
+
+  function writeTag(entry) {
+    if (entry.bpm == null || entry.writing) return Promise.resolve(false);
+    entry.writing = true;
+    var btn = entry.el.result.querySelector('.write-btn');
+    if (btn) { btn.classList.add('busy'); btn.disabled = true; btn.innerHTML = ICON_TAG + ' Writing…'; }
+    return invoke('write_bpm', { path: entry.path, bpm: entry.bpm })
+      .then(function (written) {
+        entry.tagBpm = written;
+        entry.tagRead = true;
+        showRowError(entry, null);
+        return true;
+      }, function (err) {
+        showRowError(entry, 'Couldn’t write the tag: ' + err);
+        return false;
+      })
+      .then(function (ok) {
+        entry.writing = false;
+        if (!entry.removed) refreshRow(entry);
+        return ok;
+      });
+  }
+
+  function pendingWrites() {
+    return queue.filter(function (e) {
+      return e.status === 'done' && e.bpm != null && !tagMatches(e);
+    });
+  }
+
+  var writeAllArmed = null;
+  function updateWriteAll() {
+    if (writingAll) return;
+    var n = pendingWrites().length;
+    disarmWriteAll();
+    writeAllBtn.disabled = n === 0;
+    writeAllBtn.textContent = n === 0 ? 'All tagged' : 'Write all tags (' + n + ')';
+  }
+
+  function disarmWriteAll() {
+    if (writeAllArmed) { clearTimeout(writeAllArmed); writeAllArmed = null; }
+    writeAllBtn.classList.remove('confirm');
+  }
+
+  writeAllBtn.addEventListener('click', function () {
+    var targets = pendingWrites();
+    if (!targets.length || writingAll) return;
+    if (!writeAllArmed) {
+      writeAllBtn.classList.add('confirm');
+      writeAllBtn.textContent = 'Click again to write ' + targets.length + ' file' + (targets.length === 1 ? '' : 's');
+      writeAllArmed = setTimeout(updateWriteAll, 4000);
+      return;
+    }
+    disarmWriteAll();
+    writingAll = true;
+    writeAllBtn.disabled = true;
+    var i = 0, failed = 0;
+    (function step() {
+      if (i >= targets.length) {
+        writingAll = false;
+        updateWriteAll();
+        if (failed) writeAllBtn.textContent = failed + ' failed — see rows';
+        return;
+      }
+      var entry = targets[i++];
+      writeAllBtn.textContent = 'Writing ' + i + ' / ' + targets.length + '…';
+      if (entry.removed) { step(); return; }
+      writeTag(entry).then(function (ok) { if (!ok) failed++; step(); });
+    })();
+  });
+
+  // ---------- progress ----------
+
+  function updateProgress() {
+    var total = queue.length;
+    var done = queue.filter(function (e) { return e.status === 'done' || e.status === 'error'; }).length;
+    progressLabel.textContent = done + ' / ' + total + ' analysed';
+    progressFill.style.width = total ? Math.round((done / total) * 100) + '%' : '0%';
+    updateWriteAll();
+  }
+
+  // ---------- processing pipeline ----------
+
+  function runQueue() {
+    if (processing) return;
+    processing = true;
+    processNext();
+  }
+
+  function processNext() {
+    var entry = queue.find(function (e) { return e.status === 'queued'; });
+    if (!entry) { processing = false; return; }
+    processEntry(entry).then(function () {
+      updateProgress();
+      processNext();
+    });
+  }
+
+  function processEntry(entry) {
+    setStatus(entry, 'reading', 'Reading file…');
+
+    var tagPromise = invoke('read_bpm', { path: entry.path }).then(
+      function (v) { entry.tagBpm = v; entry.tagRead = true; },
+      function () { entry.tagRead = false; }
+    );
+
+    return invoke('read_audio', { path: entry.path })
+      .then(function (bytes) {
+        if (entry.removed) throw { removed: true };
+        setStatus(entry, 'decoding', 'Decoding audio…');
+        var buf = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer;
+        return getAudioContext().decodeAudioData(buf);
+      })
+      .then(function (audioBuffer) {
+        if (entry.removed) throw { removed: true };
+        entry.duration = audioBuffer.duration;
+        setStatus(entry, 'analyzing', 'Analysing tempo…');
+
+        entry.waveformPeaks = buildWaveformPeaks(audioBuffer, 220);
+        var seg = extractMonoSegment(audioBuffer);
+        entry.analysisWindow = { startSec: seg.startSec, lenSec: seg.lenSec };
+        drawWaveform(entry);
+
+        var result = detectBPM(seg.mono, seg.sampleRate);
+        return tagPromise.then(function () { return result; });
+      })
+      .then(function (result) {
+        if (entry.removed) return;
+        if (result.bpm === null) {
+          entry.bpm = 120;
+          entry.confidence = 0;
+          entry.manual = false;
+          setStatus(entry, 'error', 'No clear beat detected');
+          showRowError(entry, 'Not enough rhythmic energy found in this track — set the BPM by ear before writing a tag.');
+          renderResult(entry);
+          return;
+        }
+        entry.bpm = result.bpm;
+        entry.confidence = result.confidence;
+        setStatus(entry, 'done', 'Done');
+        renderResult(entry);
+      })
+      .catch(function (err) {
+        if (entry.removed || (err && err.removed)) return;
+        setStatus(entry, 'error', 'Couldn’t decode');
+        showRowError(entry, typeof err === 'string'
+          ? err
+          : 'Couldn’t decode this file — it may be corrupt or use an unsupported codec.');
+      });
+  }
+
+  // ---------- input wiring ----------
+
+  var dropZone = document.getElementById('drop-zone');
+  var dropzoneDetails = document.getElementById('dropzone-details');
+
+  (function initDropzoneToggle() {
+    try {
+      if (localStorage.getItem('tempyst-dropzone-open') === '1') dropzoneDetails.open = true;
+    } catch (e) { /* storage unavailable, stay collapsed */ }
+    dropzoneDetails.addEventListener('toggle', function () {
+      try { localStorage.setItem('tempyst-dropzone-open', dropzoneDetails.open ? '1' : '0'); } catch (e) { /* ignore */ }
+    });
+  })();
+
+  function pickFiles() { invoke('pick_files').then(addFilesToQueue); }
+  function pickFolder() { invoke('pick_folder').then(addFilesToQueue); }
+
+  document.getElementById('btn-files').addEventListener('click', pickFiles);
+  document.getElementById('btn-folder').addEventListener('click', pickFolder);
+  dropZone.addEventListener('click', pickFiles);
+  dropZone.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickFiles(); }
+  });
+
+  // Native drag-drop: Tauri delivers real file-system paths for files and folders dropped anywhere in the window.
+  listen('tauri://drag-enter', function () { document.body.classList.add('dragging'); });
+  listen('tauri://drag-leave', function () { document.body.classList.remove('dragging'); });
+  listen('tauri://drag-drop', function (event) {
+    document.body.classList.remove('dragging');
+    var paths = (event.payload && event.payload.paths) || [];
+    if (paths.length) invoke('scan_paths', { paths: paths }).then(addFilesToQueue);
+  });
+
+  // Redraw waveforms on resize / theme change so canvases stay crisp and on-palette.
+  var redrawTimer = null;
+  function redrawAll() {
+    clearTimeout(redrawTimer);
+    redrawTimer = setTimeout(function () { queue.forEach(drawWaveform); }, 120);
+  }
+  window.addEventListener('resize', redrawAll);
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq.addEventListener) mq.addEventListener('change', redrawAll);
+  }
+})();

@@ -33,102 +33,7 @@
     return audioCtx;
   }
 
-  // ---------- DSP: peak-detection tempo estimate (unchanged from the web version) ----------
-
-  function onePoleLowPass(data, sampleRate, cutoffHz) {
-    var rc = 1.0 / (cutoffHz * 2 * Math.PI);
-    var dt = 1.0 / sampleRate;
-    var alpha = dt / (rc + dt);
-    var out = new Float32Array(data.length);
-    out[0] = data[0];
-    for (var i = 1; i < data.length; i++) {
-      out[i] = out[i - 1] + alpha * (data[i] - out[i - 1]);
-    }
-    return out;
-  }
-
-  function envelope(data, sampleRate, smoothHz) {
-    var squared = new Float32Array(data.length);
-    for (var i = 0; i < data.length; i++) squared[i] = data[i] * data[i];
-    return onePoleLowPass(squared, sampleRate, smoothHz);
-  }
-
-  function findPeaks(env, sampleRate) {
-    var max = 0;
-    for (var i = 0; i < env.length; i++) if (env[i] > max) max = env[i];
-    if (max <= 0) return [];
-    var norm = new Float32Array(env.length);
-    for (i = 0; i < env.length; i++) norm[i] = env[i] / max;
-
-    var minDistance = Math.floor(sampleRate * 0.25);
-    var threshold = 0.7;
-    var peaks = [];
-    while (threshold >= 0.1) {
-      peaks = [];
-      var idx = 0;
-      while (idx < norm.length) {
-        if (norm[idx] > threshold) {
-          var j = idx, peakIdx = idx, peakVal = norm[idx];
-          while (j < norm.length && j < idx + minDistance) {
-            if (norm[j] > peakVal) { peakVal = norm[j]; peakIdx = j; }
-            j++;
-          }
-          peaks.push(peakIdx);
-          idx = peakIdx + minDistance;
-        } else {
-          idx++;
-        }
-      }
-      if (peaks.length >= 30) break;
-      threshold -= 0.05;
-    }
-    return peaks;
-  }
-
-  function detectBPM(monoData, sampleRate) {
-    var filtered = onePoleLowPass(monoData, sampleRate, 150);
-    var env = envelope(filtered, sampleRate, 20);
-    var peaks = findPeaks(env, sampleRate);
-
-    if (peaks.length < 4) return { bpm: null, confidence: 0 };
-
-    var buckets = {};
-    var LOOKAHEAD = 9;
-    for (var i = 0; i < peaks.length; i++) {
-      for (var k = 1; k <= LOOKAHEAD && i + k < peaks.length; k++) {
-        var intervalSamples = peaks[i + k] - peaks[i];
-        if (intervalSamples <= 0) continue;
-        var tempo = 60 / (intervalSamples / sampleRate);
-        while (tempo < 70) tempo *= 2;
-        while (tempo > 180) tempo /= 2;
-        var rounded = Math.round(tempo);
-        buckets[rounded] = (buckets[rounded] || 0) + 1 / k;
-      }
-    }
-
-    var keys = Object.keys(buckets).map(Number);
-    var merged = {};
-    keys.sort(function (a, b) { return a - b; });
-    keys.forEach(function (tempo) {
-      var bestKey = null, bestDist = Infinity;
-      Object.keys(merged).map(Number).forEach(function (mk) {
-        var d = Math.abs(mk - tempo);
-        if (d <= 1 && d < bestDist) { bestDist = d; bestKey = mk; }
-      });
-      var key = bestKey === null ? tempo : bestKey;
-      merged[key] = (merged[key] || 0) + buckets[tempo];
-    });
-
-    var totalWeight = 0, best = null;
-    Object.keys(merged).forEach(function (k2) {
-      var w = merged[k2];
-      totalWeight += w;
-      if (!best || w > best.weight) best = { tempo: Number(k2), weight: w };
-    });
-
-    var confidence = totalWeight > 0 ? best.weight / totalWeight : 0;
-    return { bpm: Math.round(best.tempo * 10) / 10, confidence: confidence };
-  }
+  // Tempo detection lives in tempo.js (window.TempystTempo).
 
   function extractMonoSegment(audioBuffer) {
     var sampleRate = audioBuffer.sampleRate;
@@ -404,7 +309,7 @@
         '<span class="bpm-unit">BPM</span>' +
         (entry.manual
           ? '<span class="manual-tag">manual</span>'
-          : '<div class="confidence" title="Confidence: how strongly this tempo reading stood out over other candidates found in the track"><span class="confidence-label">conf</span><div class="meter"><div class="meter-fill" style="width:' + confPct + '%;"></div></div>' + confPct + '%</div>') +
+          : '<div class="confidence" title="Confidence: how regular the beat is and how clearly this tempo stands out from unrelated alternatives. Half- and double-time readings don’t count against it."><span class="confidence-label">conf</span><div class="meter"><div class="meter-fill" style="width:' + confPct + '%;"></div></div>' + confPct + '%</div>') +
       '</div>' +
       '<div class="row-actions">' +
         '<button class="write-btn' + (matched ? ' done' : '') + '" title="' + escapeHtml(writeTitle) + '">' +
@@ -626,7 +531,7 @@
         entry.analysisWindow = { startSec: seg.startSec, lenSec: seg.lenSec };
         drawWaveform(entry);
 
-        var result = detectBPM(seg.mono, seg.sampleRate);
+        var result = window.TempystTempo.detectBPM(seg.mono, seg.sampleRate);
         return tagPromise.then(function () { return result; });
       })
       .then(function (result) {

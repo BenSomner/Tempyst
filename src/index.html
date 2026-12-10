@@ -87,6 +87,15 @@
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l4 18H5L9 3z"/><path d="M12 15l6-9"/></svg>
           Beat click
         </button>
+        <label class="mix" title="Balance between the track and the beat click. Centre plays both at full volume; slide towards Click to turn the track down, or towards Track to turn the click down. Double-click to reset.">
+          <span class="mix-end">Track</span>
+          <input type="range" id="mix-balance" min="0" max="100" step="1" value="50" aria-label="Balance between track volume and beat click volume">
+          <span class="mix-end">Click</span>
+        </label>
+        <button class="btn small" id="btn-export" type="button" disabled title="Save the BPM set for each analysed track to a CSV file. Doesn't change any audio files.">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          Export CSV
+        </button>
         <button class="btn small" id="btn-write-all" type="button" disabled>Write all tags</button>
       </div>
     </div>

@@ -397,8 +397,57 @@ body.dragging .drop-overlay { display: flex; }
 .results-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 12px;
 }
+
+/* ---- track / click balance ---- */
+
+.mix {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.mix input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 96px;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+
+.mix input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--secondary), var(--border) 50%, var(--accent));
+}
+
+.mix input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 2px solid var(--surface-2);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.mix input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mix input[type="range"]:disabled { opacity: 0.4; cursor: default; }
 
 .progress-track {
   height: 5px;

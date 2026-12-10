@@ -464,6 +464,61 @@
     scheduleClicks();
   });
 
+  // Track / click balance. 50 = both at full volume (unity). Moving towards
+  // Click attenuates the track, towards Track attenuates the click, by up to
+  // MIX_RANGE_DB, and the far ends mute that side completely. Track and clicks
+  // each go through their own gain node, so changes apply during playback.
+  var MIX_KEY = 'tempyst-mix';
+  var MIX_RANGE_DB = 36;
+  var mixValue = 50;
+  try {
+    var storedMix = parseInt(localStorage.getItem(MIX_KEY), 10);
+    if (storedMix >= 0 && storedMix <= 100) mixValue = storedMix;
+  } catch (e) { /* default centre */ }
+
+  var buses = null;   // { ctx, track: GainNode, click: GainNode }
+  function getBuses() {
+    var ctx = getAudioContext();
+    if (!buses || buses.ctx !== ctx) {
+      buses = { ctx: ctx, track: ctx.createGain(), click: ctx.createGain() };
+      buses.track.connect(ctx.destination);
+      buses.click.connect(ctx.destination);
+      applyMix(true);
+    }
+    return buses;
+  }
+
+  function sideGain(amount) {   // amount 0..1 → 1 .. -MIX_RANGE_DB, muted at 1
+    if (amount <= 0) return 1;
+    if (amount >= 1) return 0;
+    return Math.pow(10, -MIX_RANGE_DB * amount / 20);
+  }
+
+  function applyMix(immediate) {
+    if (!buses) return;
+    var t = (mixValue - 50) / 50;
+    var trackG = sideGain(t), clickG = sideGain(-t);
+    var now = buses.ctx.currentTime;
+    if (immediate) {
+      buses.track.gain.value = trackG;
+      buses.click.gain.value = clickG;
+    } else {   // short glide so dragging the slider doesn't crackle
+      buses.track.gain.setTargetAtTime(trackG, now, 0.015);
+      buses.click.gain.setTargetAtTime(clickG, now, 0.015);
+    }
+  }
+
+  var mixInput = document.getElementById('mix-balance');
+  mixInput.value = mixValue;
+  function setMix(v) {
+    mixValue = v;
+    mixInput.value = v;
+    applyMix(false);
+    try { localStorage.setItem(MIX_KEY, String(v)); } catch (e) { /* session only */ }
+  }
+  mixInput.addEventListener('input', function () { setMix(parseInt(mixInput.value, 10) || 0); });
+  mixInput.addEventListener('dblclick', function () { setMix(50); });
+
   function canPlay(entry) {
     return !!(entry.analysisWindow && entry.duration && (entry.status === 'done' || entry.status === 'error') && entry.bpm != null);
   }
@@ -522,7 +577,7 @@
       if (ctx.state === 'suspended') ctx.resume();
       var src = ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(ctx.destination);
+      src.connect(getBuses().track);
       player.t0 = ctx.currentTime + 0.06;
       src.start(player.t0);
       src.onended = function () { if (player.source === src) stopPlayback(); };
@@ -558,7 +613,7 @@
     clickBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
     var d = clickBuffer.getChannelData(0);
     for (var i = 0; i < len; i++) {
-      d[i] = Math.sin(2 * Math.PI * 1600 * i / ctx.sampleRate) * Math.exp(-i / (ctx.sampleRate * 0.006)) * 0.5;
+      d[i] = Math.sin(2 * Math.PI * 1600 * i / ctx.sampleRate) * Math.exp(-i / (ctx.sampleRate * 0.006)) * 0.9;
     }
     return clickBuffer;
   }
@@ -584,7 +639,7 @@
       if (t < pos + 0.03) continue;
       var s = ctx.createBufferSource();
       s.buffer = buf;
-      s.connect(ctx.destination);
+      s.connect(getBuses().click);
       s.start(player.t0 + t);
       player.clicks.push(s);
     }
@@ -669,9 +724,95 @@
     });
   }
 
+  // ---------- CSV export ----------
+  // One row per analysed track, in list order, with the BPM as currently set
+  // (detected, or corrected with ½× / 2× / typing). Tracks still queued or
+  // analysing are left out. Writes only the CSV, never the audio files.
+
+  var exportBtn = document.getElementById('btn-export');
+  var EXPORT_LABEL = exportBtn.innerHTML;
+  var exportBusy = false;
+  var exportResetTimer = null;
+
+  function exportable() {
+    return queue.filter(function (e) { return e.status === 'done' || e.status === 'error'; });
+  }
+
+  function hasSetBpm(e) {
+    return e.bpm != null && (e.status === 'done' || e.manual);
+  }
+
+  function updateExport() {
+    if (exportBusy) return;
+    var n = exportable().length;
+    exportBtn.disabled = n === 0;
+    var pending = queue.length - n;
+    exportBtn.title = n === 0
+      ? 'Analyse some tracks first, then save their BPMs to a CSV file.'
+      : 'Save the BPM set for ' + n + ' track' + (n === 1 ? '' : 's') + ' to a CSV file' +
+        (pending ? ' (' + pending + ' still analysing will be left out)' : '') + '. Doesn’t change any audio files.';
+  }
+
+  // Quote every field, and stop spreadsheet apps treating a cell that starts
+  // with = + - @ as a formula.
+  function csvCell(v, isText) {
+    var s = v == null ? '' : String(v);
+    if (isText && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+
+  function buildCsv(entries) {
+    var header = ['File name', 'Path', 'Format', 'BPM', 'BPM (whole, as tagged)', 'Detected BPM', 'Confidence %', 'Source', 'Existing tag'];
+    var lines = [header.map(function (h) { return csvCell(h, true); }).join(',')];
+    entries.forEach(function (e) {
+      var set = hasSetBpm(e);
+      var source = e.manual ? 'Manual' : (set ? 'Detected' : 'Not set');
+      lines.push([
+        csvCell(e.name, true),
+        csvCell(e.path, true),
+        csvCell(e.ext, true),
+        csvCell(set ? e.bpm.toFixed(1) : ''),
+        csvCell(set ? Math.round(e.bpm) : ''),
+        csvCell(e.detectedBpm != null ? e.detectedBpm.toFixed(1) : ''),
+        csvCell(e.detectedBpm != null ? Math.round(e.confidence * 100) : ''),
+        csvCell(source, true),
+        csvCell(e.tagBpm, true)
+      ].join(','));
+    });
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  function flashExport(text, title) {
+    exportBtn.textContent = text;
+    if (title) exportBtn.title = title;
+    clearTimeout(exportResetTimer);
+    exportResetTimer = setTimeout(function () { exportBtn.innerHTML = EXPORT_LABEL; updateExport(); }, 3000);
+  }
+
+  exportBtn.addEventListener('click', function () {
+    var entries = exportable();
+    if (!entries.length || exportBusy) return;
+    var d = new Date();
+    var stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    exportBusy = true;
+    exportBtn.disabled = true;
+    invoke('save_csv', { contents: buildCsv(entries), defaultName: 'tempyst-bpm-' + stamp + '.csv' })
+      .then(function (savedPath) {
+        exportBusy = false;
+        exportBtn.disabled = false;
+        if (savedPath) flashExport('Saved ' + entries.length + ' track' + (entries.length === 1 ? '' : 's'), 'Saved to ' + savedPath);
+        else updateExport();
+      }, function (err) {
+        exportBusy = false;
+        exportBtn.disabled = false;
+        flashExport('Export failed', String(err && err.message ? err.message : err));
+      });
+  });
+
   var writeAllArmed = null;
   var writeAllArmedAt = 0;
   function updateWriteAll() {
+    updateExport();
     if (writingAll) return;
     var n = pendingWrites().length;
     disarmWriteAll();
@@ -786,6 +927,7 @@
           return;
         }
         entry.bpm = result.bpm;
+        entry.detectedBpm = result.bpm;
         entry.confidence = result.confidence;
         entry.beatOffset = result.beatOffset;
         setStatus(entry, 'done', 'Done');

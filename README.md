@@ -7,7 +7,8 @@ Local tempo analysis for FLAC, MP3 and M4A files, with direct BPM tag writing. B
 - **Native file and folder pickers.** Folders are scanned recursively.
 - **Drag and drop anywhere in the window.** Real file paths, including whole folders.
 - **Shows the file's existing BPM tag** next to each reading.
-- **Listen to check a reading.** The play button on each row plays the highlighted section, with a playhead on the waveform. With **Beat click** on (the default), a click sounds on every detected beat; if the clicks drift away from the music, the BPM is off. The clicks follow ½×, 2× and typed values straight away, so you can hear whether a correction fits. Playback never changes the file.
+- **Listen to check a reading.** The play button on each row plays the highlighted section, with a playhead on the waveform. With **Beat click** on (the default), a click sounds on every detected beat; if the clicks drift away from the music, the BPM is off. The clicks follow ½×, 2× and typed values straight away, so you can hear whether a correction fits. The **Track ↔ Click** slider next to Beat click sets the balance: centre plays both at full volume, sliding towards Click turns the track down (and towards Track turns the click down), muting it at the far end. It applies live and is remembered; double-click it to reset. Playback never changes the file.
+- **Export CSV.** Saves the BPM currently set for every analysed track to a CSV file: file name, path, format, BPM (one decimal and the whole number a tag would get), the detected BPM and confidence, whether the value was detected or set by hand, and any existing BPM tag. Opens in Excel with accented names intact. It never changes the audio files.
 - **Dark purple theme by default,** with a sun/moon button in the header to switch to the light theme. The choice is remembered.
 - **Write tag / Write all tags.** Saves the BPM (rounded to a whole number) into the file's native tag:
 
@@ -42,9 +43,9 @@ Tempyst analyses three 60-second windows (around 30%, 50% and 70% of the track) 
 
 1. Push this folder to a GitHub repository (it can be private).
 2. Go to **Actions → Build Windows installer → Run workflow**.
-3. Download the `Tempyst-windows-installer` artifact, which contains `Tempyst_1.0.0_x64-setup.exe`.
+3. Download the `Tempyst-windows-installer` artifact, which contains `Tempyst_1.0.1_x64-setup.exe`.
 
-Pushing a tag such as `v1.0.0` also triggers a build.
+Pushing a tag such as `v1.0.1` also triggers a build.
 
 ### Option B: Build locally on Windows
 
@@ -63,7 +64,7 @@ npm ci
 npm run build
 ```
 
-The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_1.0.0_x64-setup.exe`. It's a per-user install, so no admin rights are needed. For a quick dev run with hot reload of the frontend, use `npm run dev`.
+The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_1.0.1_x64-setup.exe`. It's a per-user install, so no admin rights are needed. For a quick dev run with hot reload of the frontend, use `npm run dev`.
 
 ## Notes
 

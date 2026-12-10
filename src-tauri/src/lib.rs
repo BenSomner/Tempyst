@@ -259,6 +259,42 @@ async fn write_bpm(path: String, bpm: f64) -> Result<String, String> {
     }
 }
 
+// ---------- CSV export ----------
+
+/// Write CSV text with a UTF-8 byte-order mark, so Excel reads accented
+/// file names correctly. Replaces the file if it exists.
+fn write_csv(path: &Path, contents: &str) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(contents.len() + 3);
+    bytes.extend_from_slice(b"\xEF\xBB\xBF");
+    bytes.extend_from_slice(contents.as_bytes());
+    std::fs::write(path, bytes).map_err(|e| format!("Couldn't save the CSV: {e}"))
+}
+
+/// Ask where to save, then write the CSV. Returns the saved path, or None if
+/// the dialog was cancelled.
+#[tauri::command]
+async fn save_csv(
+    app: tauri::AppHandle,
+    contents: String,
+    default_name: String,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Export BPMs to CSV")
+        .set_file_name(&default_name)
+        .add_filter("CSV", &["csv"])
+        .blocking_save_file();
+    let Some(mut path) = picked.and_then(|f| f.into_path().ok()) else {
+        return Ok(None);
+    };
+    if path.extension().is_none() {
+        path.set_extension("csv");
+    }
+    write_csv(&path, &contents)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -269,7 +305,8 @@ pub fn run() {
             scan_paths,
             read_audio,
             read_bpm,
-            write_bpm
+            write_bpm,
+            save_csv
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tempyst");
@@ -278,6 +315,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_has_bom_and_contents() {
+        let path = std::env::temp_dir().join("tempyst-csv-test.csv");
+        write_csv(&path, "File name,BPM\r\n\"Café, Live.mp3\",120.5\r\n").unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(&bytes[..3], b"\xEF\xBB\xBF");
+        assert_eq!(
+            std::str::from_utf8(&bytes[3..]).unwrap(),
+            "File name,BPM\r\n\"Café, Live.mp3\",120.5\r\n"
+        );
+    }
 
     /// Run with: TEMPYST_TEST_DIR=/path/to/copies cargo test -- --nocapture
     /// Writes a BPM to every supported file in the folder and checks it reads back.

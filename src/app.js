@@ -653,8 +653,5 @@
     redrawTimer = setTimeout(function () { queue.forEach(drawWaveform); }, 120);
   }
   window.addEventListener('resize', redrawAll);
-  if (window.matchMedia) {
-    var mq = window.matchMedia('(prefers-color-scheme: dark)');
-    if (mq.addEventListener) mq.addEventListener('change', redrawAll);
-  }
+  document.addEventListener('tempyst-themechange', redrawAll);
 })();

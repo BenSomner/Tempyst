@@ -7,6 +7,7 @@ Local tempo analysis for FLAC, MP3 and M4A files, with direct BPM tag writing. B
 - **Native file and folder pickers.** Folders are scanned recursively.
 - **Drag and drop anywhere in the window.** Real file paths, including whole folders.
 - **Shows the file's existing BPM tag** next to each reading.
+- **Dark purple theme by default,** with a sun/moon button in the header to switch to the light theme. The choice is remembered.
 - **Write tag / Write all tags.** Saves the BPM (rounded to a whole number) into the file's native tag:
 
 | Format | Field | Notes |
@@ -75,6 +76,7 @@ The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_1.0.0_
 ```
 src/                  Frontend (HTML/CSS/JS, bundled fonts under OFL)
 src/tempo.js          Tempo detection (spectral flux + autocorrelation)
+src/theme.js          Dark/light theme toggle (applied before first paint)
 src-tauri/src/lib.rs  Tauri commands: pickers, folder scan, file read, BPM read/write
 src-tauri/src/flac_bpm.rs  Byte-exact FLAC Vorbis-comment BPM editor
 src-tauri/icons/      App icons (generated from the potion logo)

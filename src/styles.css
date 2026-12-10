@@ -1,59 +1,8 @@
 @import url("fonts/fonts.css");
 
+/* Dark purple is the default theme; the header toggle switches to light. */
 :root {
-  --bg: #f8f4fc;
-  --surface: #ffffff;
-  --surface-2: #efe6f8;
-  --border: #d9c8ec;
-  --text: #1d1430;
-  --text-dim: #5c4b7d;
-  --text-faint: #8a78ab;
-  --accent: #1f9d63;
-  --accent-soft: #1f9d6322;
-  --secondary: #c23f95;
-  --secondary-soft: #c23f9522;
-  --success: #a6790a;
-  --critical: #c81e4a;
-  --critical-soft: #c81e4a18;
-  --shadow: 0 1px 2px rgba(29, 20, 48, 0.06), 0 8px 24px -12px rgba(29, 20, 48, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.6);
-  --bpm-glow: none;
-  --accent-contrast: #fdfefc;
-  --fx-blob-a: rgba(31, 157, 99, 0.10);
-  --fx-blob-b: rgba(194, 63, 149, 0.10);
-  --fx-blob-c: rgba(122, 71, 189, 0.12);
-  --overlay: rgba(248, 244, 252, 0.82);
   --radius: 8px;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #120c1e;
-    --surface: #1c1430;
-    --surface-2: #271b44;
-    --border: #3d2c60;
-    --text: #f7f1fc;
-    --text-dim: #b9a8d8;
-    --text-faint: #7d6ea3;
-    --accent: #52e8a8;
-    --accent-soft: #52e8a824;
-    --secondary: #f0a3e3;
-    --secondary-soft: #f0a3e324;
-    --success: #f4d35e;
-    --critical: #ff4d70;
-    --critical-soft: #ff4d7024;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px -16px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    --bpm-glow: 0 0 22px rgba(82, 232, 168, 0.5);
-    --accent-contrast: #0b1a13;
-    --fx-blob-a: rgba(82, 232, 168, 0.16);
-    --fx-blob-b: rgba(240, 163, 227, 0.14);
-    --fx-blob-c: rgba(151, 101, 224, 0.20);
-    --overlay: rgba(18, 12, 30, 0.84);
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme="dark"] {
   --bg: #120c1e;
   --surface: #1c1430;
   --surface-2: #271b44;
@@ -76,6 +25,31 @@
   --fx-blob-c: rgba(151, 101, 224, 0.20);
   --overlay: rgba(18, 12, 30, 0.84);
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f8f4fc;
+  --surface: #ffffff;
+  --surface-2: #efe6f8;
+  --border: #d9c8ec;
+  --text: #1d1430;
+  --text-dim: #5c4b7d;
+  --text-faint: #8a78ab;
+  --accent: #1f9d63;
+  --accent-soft: #1f9d6322;
+  --secondary: #c23f95;
+  --secondary-soft: #c23f9522;
+  --success: #a6790a;
+  --critical: #c81e4a;
+  --critical-soft: #c81e4a18;
+  --shadow: 0 1px 2px rgba(29, 20, 48, 0.06), 0 8px 24px -12px rgba(29, 20, 48, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --bpm-glow: none;
+  --accent-contrast: #fdfefc;
+  --fx-blob-a: rgba(31, 157, 99, 0.10);
+  --fx-blob-b: rgba(194, 63, 149, 0.10);
+  --fx-blob-c: rgba(122, 71, 189, 0.12);
+  --overlay: rgba(248, 244, 252, 0.82);
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -155,6 +129,15 @@ header.page-head {
   min-width: 0;
   flex: 1;
 }
+
+.theme-toggle {
+  flex: none;
+  align-self: flex-start;
+}
+.theme-toggle .icon-sun { display: block; }
+.theme-toggle .icon-moon { display: none; }
+:root[data-theme="light"] .theme-toggle .icon-sun { display: none; }
+:root[data-theme="light"] .theme-toggle .icon-moon { display: block; }
 
 .logo-icon {
   flex: none;

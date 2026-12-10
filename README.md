@@ -54,15 +54,23 @@ Tempyst analyses three 60-second windows (around 30%, 50% and 70% of the track) 
 
 ## Download
 
+### Windows
+
 Get the latest installer (`Tempyst_<version>_x64-setup.exe`) from the [Releases page](https://github.com/BenSomner/Tempyst/releases) and run it. It installs per user, so no admin rights are needed.
 
 Requires Windows 10 (21H2 or later) or Windows 11. The installer fetches the WebView2 runtime if it's missing.
 
 The installer isn't code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time. Click *More info → Run anyway*.
 
-## Build the Windows installer
+### macOS
 
-### Option A: GitHub Actions (no local toolchain needed)
+Get `Tempyst_<version>_universal.dmg` from the same Releases page, open it and drag Tempyst into Applications. It runs natively on Apple Silicon and Intel Macs, and needs macOS 10.15 (Catalina) or later.
+
+The app isn't notarised by Apple, so the first time you open it macOS says it can't verify Tempyst. Click **Done**, then go to **System Settings → Privacy & Security**, scroll to the message about Tempyst and click **Open Anyway**. You only need to do this once. macOS may also ask once for permission when Tempyst first opens files in Downloads, Desktop or Documents.
+
+## Build from source
+
+### Windows, option A: GitHub Actions (no local toolchain needed)
 
 1. Fork this repository.
 2. In your fork, go to **Actions → Build Windows installer → Run workflow**.
@@ -70,7 +78,7 @@ The installer isn't code-signed, so Windows SmartScreen may show "Windows protec
 
 Pushing a tag such as `v1.0.1` also triggers a build.
 
-### Option B: Build locally on Windows
+### Windows, option B: build locally
 
 Prerequisites (one-off):
 
@@ -90,7 +98,20 @@ npm run build
 
 The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_<version>_x64-setup.exe`. The first build compiles every dependency and takes several minutes; later builds are much quicker. For a dev run with hot reload of the frontend, use `npm run dev`.
 
-### Troubleshooting
+### macOS build
+
+**GitHub Actions:** go to **Actions → Build macOS app → Run workflow** and download the `Tempyst-macos-dmg` artifact. Pushing a `v*` tag builds it alongside the Windows installer.
+
+**Locally on a Mac:** install Apple's command-line tools (`xcode-select --install`), Rust from [rustup.rs](https://rustup.rs) and Node.js 22 LTS. Then, from this folder:
+
+```bash
+npm ci
+npm run build
+```
+
+This builds for the Mac's own processor and writes the app to `src-tauri/target/release/bundle/macos/Tempyst.app`, with a `.dmg` in `bundle/dmg`. For a universal build like the one GitHub Actions makes, first run `rustup target add aarch64-apple-darwin x86_64-apple-darwin`, then `npm run build -- --target universal-apple-darwin`. macOS settings live in `src-tauri/tauri.macos.conf.json`, which Tauri merges in only when building on a Mac.
+
+### Troubleshooting Windows builds
 
 - **`LNK1104: cannot open file 'msvcrt.lib'`** (or `kernel32.lib`). Rust uses the newest Visual Studio it finds, and that install is missing the C++ libraries. This often happens when a newer Visual Studio was installed for something other than C++. Either open the Visual Studio Installer, choose **Modify** on the newest install and tick *Desktop development with C++*, or run the build from the **x64 Native Tools Command Prompt** of a Visual Studio version that has it.
 - **`linker 'link.exe' not found`.** The C++ Build Tools aren't installed. See prerequisite 1.
@@ -99,7 +120,7 @@ The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_<versi
 
 ## Notes
 
-- **Code signing.** Releases are unsigned, hence the SmartScreen prompt. Removing it would need an Authenticode code-signing certificate (see the Tauri docs on Windows code signing).
+- **Code signing.** Releases are unsigned, hence the SmartScreen prompt. Removing it would need an Authenticode code-signing certificate (see the Tauri docs on Windows code signing). The Mac app is only ad-hoc signed; removing the Gatekeeper prompt would need an Apple Developer Program membership to sign and notarise it (see the Tauri docs on macOS code signing).
 - **Locked files.** If a file is open in another program that locks it (e.g. a player), the write fails with an error on that row and the file is left unchanged.
 - **Testing the tag writer.** Copy some audio files into a scratch folder (the test changes them), then from `src-tauri` run:
 
@@ -118,9 +139,10 @@ src/tempo.js          Tempo detection (spectral flux + autocorrelation)
 src/theme.js          Dark/light theme toggle (applied before first paint)
 src-tauri/src/lib.rs  Tauri commands: pickers, folder scan, file read, BPM read/write, CSV export
 src-tauri/src/flac_bpm.rs  Byte-exact FLAC Vorbis-comment BPM editor
+src-tauri/tauri.macos.conf.json  macOS bundle settings (merged in on Mac builds)
 src-tauri/icons/      App icons (generated from the potion logo, designed with Claude)
 docs/screenshots/     README screenshots (demo tracks, not real files)
-.github/workflows/    Windows CI build
+.github/workflows/    Windows and macOS CI builds
 ```
 
 ## Licence

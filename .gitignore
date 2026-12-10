@@ -4,3 +4,4 @@ src-tauri/gen/
 *.tempyst-tmp
 .DS_Store
 *.exe
+*.dmg

@@ -211,17 +211,20 @@
     if (entry.el && entry.el.row) entry.el.row.remove();
     delete byId[id];
     queue = queue.filter(function (e) { return e.id !== id; });
+    disarmRow(entry);
     updateProgress();
+    updateWriteAll();
     if (queue.length === 0) resultsSection.hidden = true;
   }
 
   document.getElementById('btn-clear').addEventListener('click', function () {
     if (writingAll) return;
-    queue.forEach(function (e) { e.removed = true; if (e.el && e.el.row) e.el.row.remove(); });
+    queue.forEach(function (e) { e.removed = true; disarmRow(e); if (e.el && e.el.row) e.el.row.remove(); });
     queue = [];
     byId = {};
     resultsSection.hidden = true;
     updateProgress();
+    updateWriteAll();
   });
 
   function setStatus(entry, status, text) {
@@ -291,13 +294,19 @@
   var ICON_CHECK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6 9 17l-5-5"/></svg>';
 
   function renderResult(entry) {
+    disarmRow(entry);
     var half = halfDouble(entry.bpm);
     var confPct = Math.round(entry.confidence * 100);
     var tagVal = tagValueFor(entry);
     var matched = tagMatches(entry);
-    var writeTitle = matched
-      ? 'The file’s BPM tag already reads ' + tagVal + '. Click to write it again.'
-      : 'Write ' + tagVal + ' to this file’s BPM tag' + (tagVal !== entry.bpm ? ' (tags store whole numbers)' : '');
+    var canWrite = entry.status === 'done';
+    var writeTitle = !canWrite
+      ? 'No clear beat was found. Set the BPM by ear (click the number or use ½× / 2×) before writing a tag.'
+      : matched
+        ? 'The file’s BPM tag already reads ' + tagVal + '. Click to write it again.'
+        : hasExistingTag(entry)
+          ? 'Replace the file’s existing BPM tag (' + entry.tagBpm + ') with ' + tagVal + '. Asks you to confirm.'
+          : 'Write ' + tagVal + ' to this file’s BPM tag' + (tagVal !== entry.bpm ? ' (tags store whole numbers)' : '');
 
     entry.el.result.innerHTML =
       '<div class="chips">' +
@@ -312,7 +321,7 @@
           : '<div class="confidence" title="Confidence: how regular the beat is and how clearly this tempo stands out from unrelated alternatives. Half- and double-time readings don’t count against it."><span class="confidence-label">conf</span><div class="meter"><div class="meter-fill" style="width:' + confPct + '%;"></div></div>' + confPct + '%</div>') +
       '</div>' +
       '<div class="row-actions">' +
-        '<button class="write-btn' + (matched ? ' done' : '') + '" title="' + escapeHtml(writeTitle) + '">' +
+        '<button class="write-btn' + (matched ? ' done' : '') + '" title="' + escapeHtml(writeTitle) + '"' + (canWrite ? '' : ' disabled') + '>' +
           (matched ? ICON_CHECK + ' Tagged' : ICON_TAG + ' Write tag') +
         '</button>' +
         '<button class="icon-btn copy-btn" title="Copy BPM" aria-label="Copy BPM for ' + escapeHtml(entry.name) + '" style="align-self:flex-end;">' +
@@ -339,9 +348,8 @@
       copyBpm(entry, e.currentTarget);
     });
 
-    entry.el.result.querySelector('.write-btn').addEventListener('click', function () {
-      writeTag(entry);
-    });
+    var writeBtn = entry.el.result.querySelector('.write-btn');
+    writeBtn.addEventListener('click', function () { onWriteClick(entry, writeBtn); });
   }
 
   function refreshRow(entry) {
@@ -409,6 +417,46 @@
   }
 
   // ---------- tag writing ----------
+  // Nothing is written without a click on a Write button. Replacing a tag the
+  // file already has, and Write all, each need a second click; a click that
+  // lands within CONFIRM_MIN_DELAY_MS of the first (a double-click, a held key)
+  // is ignored rather than taken as the confirmation.
+
+  var CONFIRM_WINDOW_MS = 4000;
+  var CONFIRM_MIN_DELAY_MS = 500;
+
+  function hasExistingTag(entry) {
+    return entry.tagBpm != null && String(entry.tagBpm).trim() !== '';
+  }
+
+  function needsReplaceConfirm(entry) {
+    return hasExistingTag(entry) && !tagMatches(entry);
+  }
+
+  function disarmRow(entry) {
+    if (entry.armTimer) clearTimeout(entry.armTimer);
+    entry.armTimer = null;
+    entry.armedAt = 0;
+  }
+
+  function onWriteClick(entry, btn) {
+    if (entry.status !== 'done' || entry.writing) return;
+    if (!needsReplaceConfirm(entry)) { writeTag(entry); return; }
+    var now = Date.now();
+    if (entry.armedAt) {
+      if (now - entry.armedAt < CONFIRM_MIN_DELAY_MS) return;
+      disarmRow(entry);
+      writeTag(entry);
+      return;
+    }
+    entry.armedAt = now;
+    btn.classList.add('confirm');
+    btn.innerHTML = ICON_TAG + ' Replace ' + escapeHtml(String(entry.tagBpm).trim()) + ' with ' + tagValueFor(entry) + '?';
+    btn.title = 'Click again to replace the existing tag';
+    entry.armTimer = setTimeout(function () {
+      if (!entry.removed) renderResult(entry); else disarmRow(entry);
+    }, CONFIRM_WINDOW_MS);
+  }
 
   function writeTag(entry) {
     if (entry.bpm == null || entry.writing) return Promise.resolve(false);
@@ -439,6 +487,7 @@
   }
 
   var writeAllArmed = null;
+  var writeAllArmedAt = 0;
   function updateWriteAll() {
     if (writingAll) return;
     var n = pendingWrites().length;
@@ -449,6 +498,7 @@
 
   function disarmWriteAll() {
     if (writeAllArmed) { clearTimeout(writeAllArmed); writeAllArmed = null; }
+    writeAllArmedAt = 0;
     writeAllBtn.classList.remove('confirm');
   }
 
@@ -456,11 +506,15 @@
     var targets = pendingWrites();
     if (!targets.length || writingAll) return;
     if (!writeAllArmed) {
+      var replacing = targets.filter(needsReplaceConfirm).length;
       writeAllBtn.classList.add('confirm');
-      writeAllBtn.textContent = 'Click again to write ' + targets.length + ' file' + (targets.length === 1 ? '' : 's');
-      writeAllArmed = setTimeout(updateWriteAll, 4000);
+      writeAllBtn.textContent = 'Click again to write ' + targets.length + ' file' + (targets.length === 1 ? '' : 's') +
+        (replacing ? ' (replaces ' + replacing + ' existing tag' + (replacing === 1 ? '' : 's') + ')' : '');
+      writeAllArmedAt = Date.now();
+      writeAllArmed = setTimeout(updateWriteAll, CONFIRM_WINDOW_MS);
       return;
     }
+    if (Date.now() - writeAllArmedAt < CONFIRM_MIN_DELAY_MS) return;
     disarmWriteAll();
     writingAll = true;
     writeAllBtn.disabled = true;

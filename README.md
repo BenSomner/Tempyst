@@ -15,7 +15,15 @@ Local tempo analysis for FLAC, MP3 and M4A files, with direct BPM tag writing. B
 | FLAC | Vorbis comment `BPM` | Byte-level edit. Pictures, other comments and audio frames untouched. Uses existing padding in place when available. |
 | M4A | iTunes `tmpo` atom | 16-bit integer, data type 21 (the iTunes / TagLib convention) |
 
-All other tags are preserved. Every write is read back to verify it landed. Files are never modified until you click a Write button. "Write all" asks for a second click to confirm.
+All other tags are preserved. Every write is read back to verify it landed.
+
+Nothing is written until you confirm it:
+
+- Files are never modified until you click a Write button. Analysing, using ½× / 2× and editing the number change nothing on disk.
+- Replacing a BPM tag the file already has takes a second click ("Replace 178 with 90?").
+- "Write all" takes a second click, and says how many existing tags it will replace.
+- A double-click doesn't count as the second click, and the confirmation lapses after 4 seconds.
+- When no clear beat is found, writing stays disabled until you set the BPM yourself.
 
 ## How tempo detection works
 

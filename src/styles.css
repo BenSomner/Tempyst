@@ -658,6 +658,12 @@ canvas.wave {
   color: var(--success);
 }
 .write-btn.busy { opacity: 0.6; }
+.write-btn.confirm {
+  border-color: var(--secondary);
+  background: var(--secondary-soft);
+  color: var(--secondary);
+}
+.write-btn:disabled:not(.busy):not(.done) { opacity: 0.45; }
 
 .chips {
   display: flex;

@@ -31,7 +31,8 @@
   var FRAMES_PER_SEC = 200;
   var FLUX_LAG = 2;                 // compare each frame with the one 2 hops back (~10 ms)
   var TARGET_RATE = 22050;
-  var MIN_PULSE_STRENGTH = 0.03;    // below this there's no usable beat
+  var MIN_PULSE_STRENGTH = 0.06;    // below this there's no usable beat
+  var NOISE_SIGMAS = 5;             // ...and it must clear random noise by this much (noise ~ 1/sqrt(frames))
   var STRONG_PULSE = 0.4;           // pulse strength treated as fully regular
   var RELATED_RATIOS = [1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4, 1, 4 / 3, 3 / 2, 2, 3, 4];
   var RELATED_TOLERANCE = 0.04;
@@ -263,6 +264,7 @@
 
     return {
       bpm: bestBpm,
+      frames: onset.length,
       rawAt: rawAt,
       strength: strength,
       distinct: distinct,
@@ -272,7 +274,9 @@
 
   function detectBPM(monoData, sampleRate) {
     var r = analyse(monoData, sampleRate);
-    if (!r || r.strength < MIN_PULSE_STRENGTH) return { bpm: null, confidence: 0 };
+    if (!r) return { bpm: null, confidence: 0 };
+    var floor = Math.max(MIN_PULSE_STRENGTH, NOISE_SIGMAS / Math.sqrt(r.frames));
+    if (r.strength < floor) return { bpm: null, confidence: 0 };
     return { bpm: Math.round(r.bpm * 10) / 10, confidence: r.confidence };
   }
 

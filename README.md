@@ -52,13 +52,21 @@ Tempyst analyses three 60-second windows (around 30%, 50% and 70% of the track) 
 3. **Tempo.** Every candidate from 40 to 240 BPM is scored on the autocorrelation at 1 to 4 beat lengths and at the half-beat (which stops busy double-kick parts reading at ⅔ of the real tempo), with a gentle preference for tempos near 120 BPM to settle half- and double-time. The peak is refined to a tenth of a BPM.
 4. **Confidence.** Combines how regular the pulse is with how clearly it beats the strongest unrelated tempo. Half- and double-time readings don't lower it, so use the ½× and 2× buttons when a track reads in the wrong octave (common with drum & bass and slow ballads).
 
+## Download
+
+Get the latest installer (`Tempyst_<version>_x64-setup.exe`) from the [Releases page](https://github.com/BenSomner/Tempyst/releases) and run it. It installs per user, so no admin rights are needed.
+
+Requires Windows 10 (21H2 or later) or Windows 11. The installer fetches the WebView2 runtime if it's missing.
+
+The installer isn't code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time. Click *More info → Run anyway*.
+
 ## Build the Windows installer
 
 ### Option A: GitHub Actions (no local toolchain needed)
 
-1. Push this folder to a GitHub repository (it can be private).
-2. Go to **Actions → Build Windows installer → Run workflow**.
-3. Download the `Tempyst-windows-installer` artifact, which contains `Tempyst_1.0.1_x64-setup.exe`.
+1. Fork this repository.
+2. In your fork, go to **Actions → Build Windows installer → Run workflow**.
+3. When the run finishes, download the `Tempyst-windows-installer` artifact. It contains `Tempyst_<version>_x64-setup.exe`.
 
 Pushing a tag such as `v1.0.1` also triggers a build.
 
@@ -66,8 +74,9 @@ Pushing a tag such as `v1.0.1` also triggers a build.
 
 Prerequisites (one-off):
 
-1. **Microsoft C++ Build Tools.** Install Visual Studio 2022 Build Tools with the *Desktop development with C++* workload:
+1. **Microsoft C++ Build Tools,** 2019 or later, with the *Desktop development with C++* workload. For example:
    `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
+   A full Visual Studio install works too, as long as that workload is ticked.
 2. **Rust:** `winget install Rustlang.Rustup`, then open a new terminal.
 3. **Node.js LTS:** `winget install OpenJS.NodeJS.LTS`
 4. **WebView2.** Already present on Windows 10 (21H2+) and 11.
@@ -79,14 +88,27 @@ npm ci
 npm run build
 ```
 
-The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_1.0.1_x64-setup.exe`. It's a per-user install, so no admin rights are needed. For a quick dev run with hot reload of the frontend, use `npm run dev`.
+The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_<version>_x64-setup.exe`. The first build compiles every dependency and takes several minutes; later builds are much quicker. For a dev run with hot reload of the frontend, use `npm run dev`.
+
+### Troubleshooting
+
+- **`LNK1104: cannot open file 'msvcrt.lib'`** (or `kernel32.lib`). Rust uses the newest Visual Studio it finds, and that install is missing the C++ libraries. This often happens when a newer Visual Studio was installed for something other than C++. Either open the Visual Studio Installer, choose **Modify** on the newest install and tick *Desktop development with C++*, or run the build from the **x64 Native Tools Command Prompt** of a Visual Studio version that has it.
+- **`linker 'link.exe' not found`.** The C++ Build Tools aren't installed. See prerequisite 1.
+- **`'cargo' is not recognized`** right after installing Rust or Node.js. Open a new terminal so the updated PATH is picked up.
+- **Building inside a synced folder** (OneDrive, Nextcloud, Dropbox). The build folder grows to a few GB and the sync client can lock files mid-build. Exclude `src-tauri\target` and `node_modules` from syncing, or point Cargo's output somewhere else before building, e.g. `$env:CARGO_TARGET_DIR = "C:\build\tempyst-target"` (the installer then lands under that folder in `release\bundle\nsis`).
 
 ## Notes
 
-- **SmartScreen.** The installer is unsigned, so the first run shows "Windows protected your PC". Click *More info → Run anyway*. Distributing it more widely would need an Authenticode code-signing certificate (see the Tauri docs on Windows code signing).
+- **Code signing.** Releases are unsigned, hence the SmartScreen prompt. Removing it would need an Authenticode code-signing certificate (see the Tauri docs on Windows code signing).
 - **Locked files.** If a file is open in another program that locks it (e.g. a player), the write fails with an error on that row and the file is left unchanged.
-- **Testing the tag writer.** Copy some files into a scratch folder, then run
-  `set TEMPYST_TEST_DIR=C:\path\to\copies` and `cargo test -- --nocapture` inside `src-tauri`. The test writes 128 and then 93 to every file and checks both read back.
+- **Testing the tag writer.** Copy some audio files into a scratch folder (the test changes them), then from `src-tauri` run:
+
+  ```powershell
+  $env:TEMPYST_TEST_DIR = "C:\path\to\copies"
+  cargo test -- --nocapture
+  ```
+
+  The test writes 128 and then 93 to every file and checks both read back. Without `TEMPYST_TEST_DIR` it's skipped, and only the other unit tests run.
 
 ## Project layout
 
@@ -94,9 +116,9 @@ The installer is written to `src-tauri\target\release\bundle\nsis\Tempyst_1.0.1_
 src/                  Frontend (HTML/CSS/JS, bundled fonts under OFL)
 src/tempo.js          Tempo detection (spectral flux + autocorrelation)
 src/theme.js          Dark/light theme toggle (applied before first paint)
-src-tauri/src/lib.rs  Tauri commands: pickers, folder scan, file read, BPM read/write
+src-tauri/src/lib.rs  Tauri commands: pickers, folder scan, file read, BPM read/write, CSV export
 src-tauri/src/flac_bpm.rs  Byte-exact FLAC Vorbis-comment BPM editor
-src-tauri/icons/      App icons (generated from the potion logo)
+src-tauri/icons/      App icons (generated from the potion logo, designed with Claude)
 docs/screenshots/     README screenshots (demo tracks, not real files)
 .github/workflows/    Windows CI build
 ```

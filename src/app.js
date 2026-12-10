@@ -213,6 +213,7 @@
     var entry = byId[id];
     if (!entry) return;
     entry.removed = true;
+    if (player.entry === entry) stopPlayback();
     if (entry.el && entry.el.row) entry.el.row.remove();
     delete byId[id];
     queue = queue.filter(function (e) { return e.id !== id; });
@@ -224,6 +225,8 @@
 
   document.getElementById('btn-clear').addEventListener('click', function () {
     if (writingAll) return;
+    stopPlayback();
+    playCache = null;
     queue.forEach(function (e) { e.removed = true; disarmRow(e); if (e.el && e.el.row) e.el.row.remove(); });
     queue = [];
     byId = {};
@@ -293,6 +296,12 @@
       ctx.fillStyle = inWindow ? secondaryColor : borderColor;
       ctx.fillRect(x, (h - barH) / 2, Math.max(1, barW - 1), barH);
     }
+
+    if (entry.playPos != null && entry.duration) {
+      var px = (entry.playPos / entry.duration) * w;
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(Math.round(px) - 1, 0, 2, h);
+    }
   }
 
   var ICON_TAG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg>';
@@ -329,9 +338,12 @@
         '<button class="write-btn' + (matched ? ' done' : '') + '" title="' + escapeHtml(writeTitle) + '"' + (canWrite ? '' : ' disabled') + '>' +
           (matched ? ICON_CHECK + ' Tagged' : ICON_TAG + ' Write tag') +
         '</button>' +
-        '<button class="icon-btn copy-btn" title="Copy BPM" aria-label="Copy BPM for ' + escapeHtml(entry.name) + '" style="align-self:flex-end;">' +
-          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
-        '</button>' +
+        '<div class="row-actions-sub">' +
+          '<button class="icon-btn play-btn"></button>' +
+          '<button class="icon-btn copy-btn" title="Copy BPM" aria-label="Copy BPM for ' + escapeHtml(entry.name) + '">' +
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+          '</button>' +
+        '</div>' +
       '</div>';
 
     var bpmValueEl = entry.el.result.querySelector('.bpm-value');
@@ -353,6 +365,10 @@
       copyBpm(entry, e.currentTarget);
     });
 
+    var playBtn = entry.el.result.querySelector('.play-btn');
+    playBtn.addEventListener('click', function () { togglePlay(entry); });
+    updatePlayButton(entry);
+
     var writeBtn = entry.el.result.querySelector('.write-btn');
     writeBtn.addEventListener('click', function () { onWriteClick(entry, writeBtn); });
   }
@@ -361,6 +377,7 @@
     renderSubline(entry);
     renderResult(entry);
     updateWriteAll();
+    if (player.entry === entry) scheduleClicks();
   }
 
   function copyBpm(entry, btn) {
@@ -419,6 +436,167 @@
       if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
       if (e.key === 'Escape') { done = true; refreshRow(entry); }
     });
+  }
+
+  // ---------- playback ----------
+  // Plays the highlighted analysis window, optionally with a click on each
+  // beat (lined up using the detector's beat offset), so a reading can be
+  // checked by ear. The clicks follow the row's current BPM, so ½× / 2× or a
+  // typed value can be heard straight away. Only one row plays at a time.
+
+  var ICON_PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>';
+  var ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>';
+  var CLICK_KEY = 'tempyst-click';
+
+  var player = { entry: null, source: null, clicks: [], t0: 0, raf: 0, loading: false };
+  var playCache = null;   // { path, startSec, buffer }: the last played window only
+  var clickBuffer = null;
+  var clickEnabled = true;
+  try { clickEnabled = localStorage.getItem(CLICK_KEY) !== 'off'; } catch (e) { /* default on */ }
+
+  var clickBtn = document.getElementById('btn-click');
+  function syncClickButton() { clickBtn.setAttribute('aria-pressed', clickEnabled ? 'true' : 'false'); }
+  syncClickButton();
+  clickBtn.addEventListener('click', function () {
+    clickEnabled = !clickEnabled;
+    try { localStorage.setItem(CLICK_KEY, clickEnabled ? 'on' : 'off'); } catch (e) { /* session only */ }
+    syncClickButton();
+    scheduleClicks();
+  });
+
+  function canPlay(entry) {
+    return !!(entry.analysisWindow && entry.duration && (entry.status === 'done' || entry.status === 'error') && entry.bpm != null);
+  }
+
+  function updatePlayButton(entry) {
+    if (!entry.el || !entry.el.result) return;
+    var btn = entry.el.result.querySelector('.play-btn');
+    if (!btn) return;
+    var active = player.entry === entry;
+    btn.disabled = !canPlay(entry);
+    btn.classList.toggle('playing', active && !player.loading);
+    btn.classList.toggle('loading', active && player.loading);
+    btn.innerHTML = active ? ICON_STOP : ICON_PLAY;
+    var label = active ? 'Stop playback' : 'Play the highlighted section' + (clickEnabled ? ' with a click on each beat' : '');
+    btn.title = label;
+    btn.setAttribute('aria-label', label + ' of ' + entry.name);
+  }
+
+  function togglePlay(entry) {
+    if (player.entry === entry) { stopPlayback(); return; }
+    stopPlayback();
+    startPlayback(entry);
+  }
+
+  // Decode the file again and keep only the analysed window, so at most one
+  // minute of audio is held in memory for playback.
+  function windowBuffer(entry) {
+    var w = entry.analysisWindow;
+    if (playCache && playCache.path === entry.path && playCache.startSec === w.startSec) {
+      return Promise.resolve(playCache.buffer);
+    }
+    return invoke('read_audio', { path: entry.path }).then(function (bytes) {
+      var buf = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer;
+      return getAudioContext().decodeAudioData(buf);
+    }).then(function (full) {
+      var sr = full.sampleRate;
+      var s0 = Math.floor(w.startSec * sr);
+      var len = Math.max(1, Math.min(full.length - s0, Math.floor(w.lenSec * sr)));
+      var out = getAudioContext().createBuffer(full.numberOfChannels, len, sr);
+      for (var ch = 0; ch < full.numberOfChannels; ch++) {
+        out.copyToChannel(full.getChannelData(ch).subarray(s0, s0 + len), ch);
+      }
+      playCache = { path: entry.path, startSec: w.startSec, buffer: out };
+      return out;
+    });
+  }
+
+  function startPlayback(entry) {
+    if (!canPlay(entry)) return;
+    player.entry = entry;
+    player.loading = true;
+    updatePlayButton(entry);
+    windowBuffer(entry).then(function (buf) {
+      if (player.entry !== entry || entry.removed) return;
+      var ctx = getAudioContext();
+      if (ctx.state === 'suspended') ctx.resume();
+      var src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      player.t0 = ctx.currentTime + 0.06;
+      src.start(player.t0);
+      src.onended = function () { if (player.source === src) stopPlayback(); };
+      player.source = src;
+      player.loading = false;
+      updatePlayButton(entry);
+      scheduleClicks();
+      animatePlayhead();
+    }, function (err) {
+      if (player.entry !== entry) return;
+      stopPlayback();
+      showRowError(entry, 'Couldn’t play this file: ' + (err && err.message ? err.message : err));
+    });
+  }
+
+  function stopPlayback() {
+    var entry = player.entry;
+    if (player.source) { player.source.onended = null; try { player.source.stop(); } catch (e) { /* already stopped */ } }
+    clearClicks();
+    cancelAnimationFrame(player.raf);
+    player.entry = null;
+    player.source = null;
+    player.loading = false;
+    if (entry) {
+      entry.playPos = null;
+      if (!entry.removed) { drawWaveform(entry); updatePlayButton(entry); }
+    }
+  }
+
+  function getClickBuffer(ctx) {
+    if (clickBuffer && clickBuffer.sampleRate === ctx.sampleRate) return clickBuffer;
+    var len = Math.floor(ctx.sampleRate * 0.03);
+    clickBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    var d = clickBuffer.getChannelData(0);
+    for (var i = 0; i < len; i++) {
+      d[i] = Math.sin(2 * Math.PI * 1600 * i / ctx.sampleRate) * Math.exp(-i / (ctx.sampleRate * 0.006)) * 0.5;
+    }
+    return clickBuffer;
+  }
+
+  function clearClicks() {
+    player.clicks.forEach(function (n) { try { n.stop(); } catch (e) { /* not started */ } });
+    player.clicks = [];
+  }
+
+  // (Re)schedule clicks from the current playback position to the end of the
+  // window, on the grid anchored at the detected beat with the row's BPM.
+  function scheduleClicks() {
+    clearClicks();
+    var entry = player.entry;
+    if (!clickEnabled || !entry || !player.source || !(entry.bpm > 0)) return;
+    var ctx = getAudioContext();
+    var lenSec = entry.analysisWindow.lenSec;
+    var period = 60 / entry.bpm;
+    var first = (entry.beatOffset || 0) % period;
+    var pos = Math.max(0, ctx.currentTime - player.t0);
+    var buf = getClickBuffer(ctx);
+    for (var t = first; t < lenSec; t += period) {
+      if (t < pos + 0.03) continue;
+      var s = ctx.createBufferSource();
+      s.buffer = buf;
+      s.connect(ctx.destination);
+      s.start(player.t0 + t);
+      player.clicks.push(s);
+    }
+  }
+
+  function animatePlayhead() {
+    var entry = player.entry;
+    if (!entry || !player.source) return;
+    var pos = Math.max(0, getAudioContext().currentTime - player.t0);
+    entry.playPos = entry.analysisWindow.startSec + Math.min(pos, entry.analysisWindow.lenSec);
+    drawWaveform(entry);
+    player.raf = requestAnimationFrame(animatePlayhead);
   }
 
   // ---------- tag writing ----------
@@ -609,6 +787,7 @@
         }
         entry.bpm = result.bpm;
         entry.confidence = result.confidence;
+        entry.beatOffset = result.beatOffset;
         setStatus(entry, 'done', 'Done');
         renderResult(entry);
       })

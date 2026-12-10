@@ -15,7 +15,8 @@
 //    the best tempo that isn't a simple multiple or fraction of it.
 //
 // Exposes window.TempystTempo:
-//   detectBPM(monoData, sampleRate) -> { bpm: Number|null, confidence: 0..1 }
+//   detectBPM(monoData, sampleRate) -> { bpm: Number|null, confidence: 0..1, beatOffset }
+//     beatOffset: seconds from the window start to the first beat
 //   detectBPMInWindows([{ mono, sampleRate }, ...])
 //     -> { bpm, confidence, index }: analyses each window and keeps the one
 //        with the clearest pulse, so a beatless intro or breakdown in one
@@ -35,6 +36,7 @@
   var FRAMES_PER_SEC = 200;
   var FLUX_LAG = 2;                 // compare each frame with the one 2 hops back (~10 ms)
   var TARGET_RATE = 22050;
+  var LOW_BAND_HZ = 150;            // kick/bass band used to place the beat grid
   var MIN_PULSE_STRENGTH = 0.06;    // below this there's no usable beat
   var NOISE_SIGMAS = 5;             // ...and it must clear random noise by this much (noise ~ 1/sqrt(frames))
   var STRONG_PULSE = 0.4;           // pulse strength treated as fully regular
@@ -120,6 +122,8 @@
     var ring = [];
     for (i = 0; i <= FLUX_LAG; i++) ring.push(new Float32Array(half));
     var flux = new Float32Array(frames);
+    var lowFlux = new Float32Array(frames);   // kick/bass band only, for beat placement
+    var lowBins = Math.max(2, Math.round(LOW_BAND_HZ * n / rate));
 
     for (var f = 0; f < frames; f++) {
       var off = f * hop;
@@ -127,19 +131,21 @@
       fftInPlace(re, im, t);
       var cur = ring[f % ring.length];
       var old = ring[(f + 1) % ring.length];  // the spectrum FLUX_LAG frames back
-      var sum = 0;
+      var sum = 0, lowSum = 0;
       for (var b = 1; b < half; b++) {
         var mag = Math.sqrt(re[b] * re[b] + im[b] * im[b]);
         var l = Math.log(1 + 10 * mag);
         if (f >= FLUX_LAG) {
           var d = l - old[b];
-          if (d > 0) sum += d;
+          if (d > 0) { sum += d; if (b <= lowBins) lowSum += d; }
         }
         cur[b] = l;
       }
       flux[f] = sum;
+      lowFlux[f] = lowSum;
     }
-    return { onset: flux, fps: rate / hop };
+    // A frame's flux peaks when an onset reaches the centre of its window.
+    return { onset: flux, lowOnset: lowFlux, fps: rate / hop, frameLatency: (n / 2) / rate };
   }
 
   // Light smoothing, then remove the slow loudness trend (1 s moving mean) and
@@ -191,6 +197,29 @@
   function prior(bpm, width) {
     var o = Math.log2(bpm / PRIOR_CENTRE_BPM) / width;
     return Math.exp(-0.5 * o * o);
+  }
+
+  // Where the beats fall: the offset (seconds from the window start) of the
+  // pulse grid at this tempo that lines up with the most onset energy. Used to
+  // line up the playback click with the music. Off-beat hi-hats can out-score
+  // the beat itself, so the grid and the same grid shifted half a beat are
+  // then compared on the kick/bass band, which nearly always lands on the beat.
+  function gridSum(x, off, period) {
+    var sum = 0;
+    for (var t = off; t < x.length; t += period) sum += x[Math.round(t)] || 0;
+    return sum;
+  }
+
+  function beatPhase(onset, lowOnset, fps, bpm) {
+    var period = 60 * fps / bpm;
+    var bestOff = 0, bestSum = -1;
+    for (var off = 0; off < period; off += 0.25) {
+      var sum = gridSum(onset, off, period);
+      if (sum > bestSum) { bestSum = sum; bestOff = off; }
+    }
+    var shifted = (bestOff + period / 2) % period;
+    if (gridSum(lowOnset, shifted, period) > gridSum(lowOnset, bestOff, period) * 1.1) bestOff = shifted;
+    return bestOff / fps;
   }
 
   function isRelated(ratio) {
@@ -251,6 +280,7 @@
       if (den < 0) pos = best + 0.5 * (y0 - y2) / den;
     }
     var bestBpm = TEMPO_MIN + pos * TEMPO_STEP;
+    var beatOffset = beatPhase(onset, conditionOnsets(sf.lowOnset, fps), fps, bestBpm) + sf.frameLatency;
 
     var strength = raw[best];
     var rival = 0;
@@ -269,6 +299,7 @@
     return {
       bpm: bestBpm,
       frames: onset.length,
+      beatOffset: beatOffset,
       rawAt: rawAt,
       strength: strength,
       distinct: distinct,
@@ -283,7 +314,7 @@
   function detectBPM(monoData, sampleRate) {
     var r = analyse(monoData, sampleRate);
     if (!hasPulse(r)) return { bpm: null, confidence: 0 };
-    return { bpm: Math.round(r.bpm * 10) / 10, confidence: r.confidence };
+    return { bpm: Math.round(r.bpm * 10) / 10, confidence: r.confidence, beatOffset: r.beatOffset };
   }
 
   function detectBPMInWindows(windows) {
@@ -293,7 +324,7 @@
       if (hasPulse(r) && (!best || r.strength > best.strength)) { best = r; bestIndex = i; }
     }
     if (!best) return { bpm: null, confidence: 0, index: 0 };
-    return { bpm: Math.round(best.bpm * 10) / 10, confidence: best.confidence, index: bestIndex };
+    return { bpm: Math.round(best.bpm * 10) / 10, confidence: best.confidence, index: bestIndex, beatOffset: best.beatOffset };
   }
 
   window.TempystTempo = { detectBPM: detectBPM, detectBPMInWindows: detectBPMInWindows, analyse: analyse };

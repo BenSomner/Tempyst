@@ -249,6 +249,18 @@ h1 {
 
 .btn svg { flex: none; }
 
+.btn.toggle[aria-pressed="false"] { color: var(--text-faint); }
+.btn.toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+
+.row-actions-sub {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.play-btn.playing { color: var(--accent); border-color: var(--accent); }
+.play-btn.loading { opacity: 0.6; cursor: progress; }
+.play-btn:disabled { opacity: 0.4; cursor: default; }
+
 .dropzone-details summary {
   list-style: none;
   cursor: pointer;

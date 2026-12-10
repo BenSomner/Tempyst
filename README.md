@@ -7,6 +7,7 @@ Local tempo analysis for FLAC, MP3 and M4A files, with direct BPM tag writing. B
 - **Native file and folder pickers.** Folders are scanned recursively.
 - **Drag and drop anywhere in the window.** Real file paths, including whole folders.
 - **Shows the file's existing BPM tag** next to each reading.
+- **Listen to check a reading.** The play button on each row plays the highlighted section, with a playhead on the waveform. With **Beat click** on (the default), a click sounds on every detected beat; if the clicks drift away from the music, the BPM is off. The clicks follow ½×, 2× and typed values straight away, so you can hear whether a correction fits. Playback never changes the file.
 - **Dark purple theme by default,** with a sun/moon button in the header to switch to the light theme. The choice is remembered.
 - **Write tag / Write all tags.** Saves the BPM (rounded to a whole number) into the file's native tag:
 

@@ -23,7 +23,7 @@ Tempyst analyses up to 60 seconds from the middle of each track:
 
 1. **Onsets.** A short-time spectrum (about 200 frames a second) is turned into an onset curve from the rise in energy across all frequencies, so kicks, snares, hi-hats, strums and piano notes all count.
 2. **Periodicity.** The onset curve is autocorrelated to find how strongly it repeats at each possible beat length.
-3. **Tempo.** Every candidate from 40 to 240 BPM is scored on the autocorrelation at 1 to 4 beat lengths, with a gentle preference for tempos near 120 BPM to settle half- and double-time. The peak is refined to a tenth of a BPM.
+3. **Tempo.** Every candidate from 40 to 240 BPM is scored on the autocorrelation at 1 to 4 beat lengths and at the half-beat (which stops busy double-kick parts reading at ⅔ of the real tempo), with a gentle preference for tempos near 120 BPM to settle half- and double-time. The peak is refined to a tenth of a BPM.
 4. **Confidence.** Combines how regular the pulse is with how clearly it beats the strongest unrelated tempo. Half- and double-time readings don't lower it, so use the ½× and 2× buttons when a track reads in the wrong octave (common with drum & bass and slow ballads).
 
 ## Build the Windows installer

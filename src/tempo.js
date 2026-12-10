@@ -6,8 +6,11 @@
 // 2. Periodicity. Autocorrelation of the onset curve over the whole segment, so
 //    one-off accents and off-beats don't decide the result.
 // 3. Tempo. Each candidate BPM is scored on the autocorrelation at 1-4 beat
-//    periods, then weighted by a log-normal preference centred on 120 BPM to
-//    settle half/double-time ambiguity.
+//    periods plus the half-beat, then weighted by a log-normal preference
+//    centred on 120 BPM to settle half/double-time ambiguity. The half-beat
+//    term stops dense subdivisions (e.g. double-kick metal) from reading at
+//    2/3 of the real tempo: the real beat has notes on its half-beat, the 2/3
+//    reading's half-beat falls between them.
 // 4. Confidence. How regular the pulse is, times how clearly the winner beats
 //    the best tempo that isn't a simple multiple or fraction of it.
 //
@@ -23,6 +26,7 @@
   var PRIOR_CENTRE_BPM = 120;
   var PRIOR_WIDTH_OCTAVES = 0.7;
   var HARMONICS = 4;
+  var HALF_BEAT_WEIGHT = 1;
   var FFT_SIZE = 1024;
   var FRAMES_PER_SEC = 200;
   var FLUX_LAG = 2;                 // compare each frame with the one 2 hops back (~10 ms)
@@ -227,7 +231,8 @@
         s += acfAt(lag);
         used++;
       }
-      raw[c] = used ? Math.max(0, s / used) : 0;
+      s += HALF_BEAT_WEIGHT * acfAt(tau / 2);
+      raw[c] = used ? Math.max(0, s / (used + HALF_BEAT_WEIGHT)) : 0;
       score[c] = raw[c] * prior(bpm, priorWidth);
       if (best < 0 || score[c] > score[best]) best = c;
     }

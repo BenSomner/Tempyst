@@ -2,14 +2,29 @@
 
 Local tempo analysis for FLAC, MP3 and M4A files, with direct BPM tag writing. Built with Tauri 2: a Rust backend inside the system WebView2 runtime.
 
-## What the desktop version adds over the web page
+![Tempyst analysing a folder of tracks, with BPM readings, confidence, existing tags and waveforms](docs/screenshots/main-dark.png)
 
-- **Native file and folder pickers.** Folders are scanned recursively.
-- **Drag and drop anywhere in the window.** Real file paths, including whole folders.
-- **Shows the file's existing BPM tag** next to each reading.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/playback-dark.png" alt="Checking a reading by ear: the highlighted section plays with a beat click, a playhead on the waveform and the Track/Click balance slider"></td>
+    <td width="50%"><img src="docs/screenshots/main-light.png" alt="Tempyst in the light theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Listen to check a reading, with a click on every beat</sub></td>
+    <td align="center"><sub>Light theme</sub></td>
+  </tr>
+</table>
+
+## Features
+
+- **Add files or whole folders.** Use the file and folder pickers, or drag and drop anywhere in the window. Folders are scanned recursively for FLAC, MP3 and M4A files.
+- **Tempo readings to a tenth of a BPM,** each with a confidence score and a waveform showing which part of the track was analysed. See [How tempo detection works](#how-tempo-detection-works).
+- **Quick corrections.** The ½× and 2× buttons fix a track that reads in the wrong octave, and clicking any reading lets you type the BPM yourself.
+- **Shows the file's existing BPM tag** next to each reading, highlighted when it matches.
 - **Listen to check a reading.** The play button on each row plays the highlighted section, with a playhead on the waveform. With **Beat click** on (the default), a click sounds on every detected beat; if the clicks drift away from the music, the BPM is off. The clicks follow ½×, 2× and typed values straight away, so you can hear whether a correction fits. The **Track ↔ Click** slider next to Beat click sets the balance: centre plays both at full volume, sliding towards Click turns the track down (and towards Track turns the click down), muting it at the far end. It applies live and is remembered; double-click it to reset. Playback never changes the file.
 - **Export CSV.** Saves the BPM currently set for every analysed track to a CSV file: file name, path, format, BPM (one decimal and the whole number a tag would get), the detected BPM and confidence, whether the value was detected or set by hand, and any existing BPM tag. Opens in Excel with accented names intact. It never changes the audio files.
 - **Dark purple theme by default,** with a sun/moon button in the header to switch to the light theme. The choice is remembered.
+- **Everything runs on your computer.** Nothing is uploaded anywhere.
 - **Write tag / Write all tags.** Saves the BPM (rounded to a whole number) into the file's native tag:
 
 | Format | Field | Notes |
@@ -82,6 +97,7 @@ src/theme.js          Dark/light theme toggle (applied before first paint)
 src-tauri/src/lib.rs  Tauri commands: pickers, folder scan, file read, BPM read/write
 src-tauri/src/flac_bpm.rs  Byte-exact FLAC Vorbis-comment BPM editor
 src-tauri/icons/      App icons (generated from the potion logo)
+docs/screenshots/     README screenshots (demo tracks, not real files)
 .github/workflows/    Windows CI build
 ```
 

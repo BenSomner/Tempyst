@@ -14,8 +14,12 @@
 // 4. Confidence. How regular the pulse is, times how clearly the winner beats
 //    the best tempo that isn't a simple multiple or fraction of it.
 //
-// Exposes window.TempystTempo.detectBPM(monoData, sampleRate)
-//   -> { bpm: Number|null, confidence: 0..1 }
+// Exposes window.TempystTempo:
+//   detectBPM(monoData, sampleRate) -> { bpm: Number|null, confidence: 0..1 }
+//   detectBPMInWindows([{ mono, sampleRate }, ...])
+//     -> { bpm, confidence, index }: analyses each window and keeps the one
+//        with the clearest pulse, so a beatless intro or breakdown in one
+//        window doesn't decide the track.
 
 (function () {
   "use strict";
@@ -272,13 +276,25 @@
     };
   }
 
+  function hasPulse(r) {
+    return !!r && r.strength >= Math.max(MIN_PULSE_STRENGTH, NOISE_SIGMAS / Math.sqrt(r.frames));
+  }
+
   function detectBPM(monoData, sampleRate) {
     var r = analyse(monoData, sampleRate);
-    if (!r) return { bpm: null, confidence: 0 };
-    var floor = Math.max(MIN_PULSE_STRENGTH, NOISE_SIGMAS / Math.sqrt(r.frames));
-    if (r.strength < floor) return { bpm: null, confidence: 0 };
+    if (!hasPulse(r)) return { bpm: null, confidence: 0 };
     return { bpm: Math.round(r.bpm * 10) / 10, confidence: r.confidence };
   }
 
-  window.TempystTempo = { detectBPM: detectBPM, analyse: analyse };
+  function detectBPMInWindows(windows) {
+    var best = null, bestIndex = 0;
+    for (var i = 0; i < windows.length; i++) {
+      var r = analyse(windows[i].mono, windows[i].sampleRate);
+      if (hasPulse(r) && (!best || r.strength > best.strength)) { best = r; bestIndex = i; }
+    }
+    if (!best) return { bpm: null, confidence: 0, index: 0 };
+    return { bpm: Math.round(best.bpm * 10) / 10, confidence: best.confidence, index: bestIndex };
+  }
+
+  window.TempystTempo = { detectBPM: detectBPM, detectBPMInWindows: detectBPMInWindows, analyse: analyse };
 })();

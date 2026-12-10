@@ -28,7 +28,7 @@ Nothing is written until you confirm it:
 
 ## How tempo detection works
 
-Tempyst analyses up to 60 seconds from the middle of each track:
+Tempyst analyses three 60-second windows (around 30%, 50% and 70% of the track) and keeps the one with the clearest beat, so a quiet intro or breakdown doesn't decide the result. The waveform highlights the window it used. In each window:
 
 1. **Onsets.** A short-time spectrum (about 200 frames a second) is turned into an onset curve from the rise in energy across all frequencies, so kicks, snares, hi-hats, strums and piano notes all count.
 2. **Periodicity.** The onset curve is autocorrelated to find how strongly it repeats at each possible beat length.

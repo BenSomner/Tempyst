@@ -35,17 +35,22 @@
 
   // Tempo detection lives in tempo.js (window.TempystTempo).
 
-  function extractMonoSegment(audioBuffer) {
-    var sampleRate = audioBuffer.sampleRate;
+  // Up to three 60 s windows centred at 30%, 50% and 70% of the track; the
+  // detector keeps the one with the clearest beat. Shorter tracks use one
+  // window covering the whole file.
+  var WINDOW_CENTRES = [0.5, 0.3, 0.7];
+
+  function analysisWindows(audioBuffer) {
     var duration = audioBuffer.duration;
-    var startSec, lenSec;
-    if (duration <= MAX_ANALYSIS_SEC) {
-      startSec = 0;
-      lenSec = duration;
-    } else {
-      lenSec = Math.min(MAX_ANALYSIS_SEC, duration * 0.6);
-      startSec = duration * 0.2;
-    }
+    if (duration <= MAX_ANALYSIS_SEC) return [extractMonoSegment(audioBuffer, 0, duration)];
+    return WINDOW_CENTRES.map(function (c) {
+      var startSec = Math.max(0, Math.min(duration - MAX_ANALYSIS_SEC, duration * c - MAX_ANALYSIS_SEC / 2));
+      return extractMonoSegment(audioBuffer, startSec, MAX_ANALYSIS_SEC);
+    });
+  }
+
+  function extractMonoSegment(audioBuffer, startSec, lenSec) {
+    var sampleRate = audioBuffer.sampleRate;
     var startSample = Math.floor(startSec * sampleRate);
     var endSample = Math.min(audioBuffer.length, Math.floor((startSec + lenSec) * sampleRate));
     var len = Math.max(0, endSample - startSample);
@@ -581,11 +586,14 @@
         setStatus(entry, 'analyzing', 'Analysing tempo…');
 
         entry.waveformPeaks = buildWaveformPeaks(audioBuffer, 220);
-        var seg = extractMonoSegment(audioBuffer);
-        entry.analysisWindow = { startSec: seg.startSec, lenSec: seg.lenSec };
+        var windows = analysisWindows(audioBuffer);
+        entry.analysisWindow = { startSec: windows[0].startSec, lenSec: windows[0].lenSec };
         drawWaveform(entry);
 
-        var result = window.TempystTempo.detectBPM(seg.mono, seg.sampleRate);
+        var result = window.TempystTempo.detectBPMInWindows(windows);
+        var used = windows[result.index];
+        entry.analysisWindow = { startSec: used.startSec, lenSec: used.lenSec };
+        drawWaveform(entry);
         return tagPromise.then(function () { return result; });
       })
       .then(function (result) {
